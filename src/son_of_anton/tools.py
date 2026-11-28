@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from jsonschema import validate
@@ -265,6 +266,13 @@ def local_tools(registry, workspace, untrusted_paths=()):
 
     async def list_files(args):
         start = safe(args.get("path", "."))
+        if args.get("details"):
+            # Newest first, with size and time, for questions such as "what changed most recently?"
+            found = visible_files(start) if args.get("recursive") else (
+                p for p in sorted(start.iterdir()) if p.is_file() and not p.name.startswith("."))
+            rows = sorted(((p.stat().st_mtime, p) for p in found), key=lambda row: -row[0])
+            return [f"{p.relative_to(root)}  ({p.stat().st_size:,} bytes, changed "
+                    f"{datetime.fromtimestamp(changed):%Y-%m-%d %H:%M})" for changed, p in rows][:500]
         if args.get("recursive"):
             names = [str(p.relative_to(root)) for p in visible_files(start)]
         else:
@@ -347,8 +355,9 @@ def local_tools(registry, workspace, untrusted_paths=()):
     string, integer, boolean = {"type": "string"}, {"type": "integer", "minimum": 1}, {"type": "boolean"}
     registry.add(Tool(
         "list_files",
-        "List files in the workspace. Set recursive to true to include every subfolder.",
-        object_schema({"path": string, "recursive": boolean}, []),
+        "List files in the workspace. Set recursive to true to include every subfolder. Set details to true "
+        "for each file's size and when it last changed, newest first.",
+        object_schema({"path": string, "recursive": boolean, "details": boolean}, []),
         list_files, False,
     ))
     registry.add(Tool(

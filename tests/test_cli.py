@@ -103,6 +103,8 @@ def test_a_run_prints_only_the_answer_on_stdout_and_saves_the_session(project, m
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant", "user", "assistant"]
     sent = scripted.messages.create.await_args_list[0].kwargs
     assert "Your workspace is a folder" in sent["system"] and "read_skill" in {t["name"] for t in sent["tools"]}
+    assert "MCP servers connected now: none." in sent["system"] and "[mcp_servers.<name>]" in sent["system"]
+    assert "Connected now: none." in sent["system"] and "what the user could switch on in the settings" in sent["system"]
 
     again = fake_client(response([text("Yes.")]))
     assert anton(monkeypatch, "run", "Sure?", "--session", "work", "--quiet", scripted=again) == 0

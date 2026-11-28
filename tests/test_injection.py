@@ -199,6 +199,7 @@ def test_a_session_stays_tainted_across_runs_and_memory_does_not_keep_the_answer
     assert "✓ 66 chars · outside content" in err and "✗ Not run: This session has read content from outside (inbox__latest)" in err
     assert "Outside content was read this session (inbox__latest), so allowlisted actions also need confirmation" in err
     assert not (project / "workspace/pwned.md").exists()
+    assert "MCP servers connected now: inbox (1 tools)." in scripted_model.messages.create.await_args_list[0].kwargs["system"]
     assert json.loads((project / ".anton/sessions/mail.json").read_text())["tainted"] == "inbox__latest"
     episode = (project / ".anton/memory.jsonl").read_text()
     assert "Result not recorded: outside content was read." in episode and "password" not in episode

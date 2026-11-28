@@ -32,6 +32,12 @@ async def test_list_search_and_read_in_parts(tools):
     registry, workspace = tools
     assert await registry.execute("list_files", {}) == ["ideas.md", "notes/"]
     assert await registry.execute("list_files", {"recursive": True}) == ["ideas.md", "notes/monday.md"]
+    import os
+    os.utime(workspace / "ideas.md", (1_800_000_000, 1_800_000_000))
+    os.utime(workspace / "notes/monday.md", (1_700_000_000, 1_700_000_000))
+    newest, older = await registry.execute("list_files", {"recursive": True, "details": True})
+    assert newest.startswith("ideas.md  (42 bytes, changed 20") and older.startswith("notes/monday.md  (")
+    assert len(await registry.execute("list_files", {"details": True})) == 1                    # only this folder's files
     found = await registry.execute("search_files", {"query": "RENEWAL"})
     assert found["matches"] == ["ideas.md:2: Call Priya about the renewal", "notes/monday.md:1: Renewal call Thursday 3pm"]
     assert (await registry.execute("search_files", {"query": "RENEWAL", "case_sensitive": True}))["matches"] == []

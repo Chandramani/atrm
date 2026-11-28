@@ -480,6 +480,15 @@ def show_context(agent, task, skill, registry):
     return 0
 
 
+ABOUT = """How you are set up, so you can answer questions about yourself accurately:
+- You are Son of Anton, a personal agent the user runs on their own machine, from a command line (`soa run`, `soa chat`) or a web page (`soa ui`). Your settings are in the file `anton.toml` in the folder they start you from. You cannot change your own settings or tools; the user does, and a new session picks the changes up.
+- More sources and actions come from MCP servers. The user adds a `[mcp_servers.<name>]` block to anton.toml: a local program (`command` and `args`), or a remote server (`url`, with a token header or `auth = "oauth"` and `soa login <name>`). MCP servers connected now: {mcp}.
+- Gmail, Google Calendar and Google Drive can be connected read-only with a `[google]` block in anton.toml and `soa login google`. Connected now: {google}.
+- You can read and change files only inside the workspace folder, not the rest of the computer. A folder elsewhere can be reached by making it the workspace, or through a filesystem MCP server. You have no shell and no web access unless an MCP server provides one.
+- The user can check the setup with `soa doctor`, and see your memory, your record of actions and your skills with `soa memory`, `soa actions` and `soa skills`. The README of the son-of-anton repository explains each setting.
+When asked whether you can do something, separate what you can do now with the tools you have from what the user could switch on in the settings, and say how."""
+
+
 class Live:
     """One open session: the agent with everything wired to it, and its saved history."""
 
@@ -607,6 +616,9 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
             if connections.failed:
                 context += (" These configured sources could not be reached this run, so say so if "
                             "the task needed them: " + ", ".join(connections.failed) + ".")
+            context += "\n\n" + ABOUT.format(
+                mcp=", ".join(f"{server} ({len(tools)} tools)" for server, tools in connections.connected.items()) or "none",
+                google=", ".join(google_services) or "none")
             agent = Agent(
                 client, config["model"], registry, skills, config.get("max_steps", 20),
                 config.get("max_tokens", 16000), context, trace,
