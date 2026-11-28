@@ -189,6 +189,8 @@ def test_doctor_reports_each_part_of_the_setup(project, monkeypatch, capsys):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     assert anton(monkeypatch, "doctor") == 1
     assert "FAIL key" in capsys.readouterr().out
+    assert anton(monkeypatch, "doctor", "--live") == 1
+    assert "not tried: there is no key to call it with" in capsys.readouterr().out
 
 
 def test_memory_command_adds_lists_and_forgets(project, monkeypatch, capsys):

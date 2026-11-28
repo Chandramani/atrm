@@ -418,6 +418,8 @@ async def doctor(args):
                                         f"{time.monotonic() - started:.1f}s")
         except anthropic.APIError as error:
             report("model", False, f"{config['model']}: {explain(error)}")
+    elif args.live:
+        print(f"skip model      {config['model']} (not tried: there is no key to call it with)")
     else:
         print(f"skip model      {config['model']} (add --live to make one small call)")
     return 1 if problems else 0
