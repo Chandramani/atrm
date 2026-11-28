@@ -81,6 +81,7 @@ class Tool:
     network: bool = False
     allowed_hosts: tuple | None = None
     quarantine: bool = False  # its results are other people's writing: read them in quarantine
+    timeout: float | None = None  # seconds this tool may take; None means the registry's usual limit
 
     def definition(self):
         return {"name": self.name, "description": self.description, "input_schema": self.schema}
@@ -185,7 +186,7 @@ class Registry:
                 self.log(name, arguments, decision, tainted, reasons)
                 if tainted:
                     self.actions_after_untrusted += 1
-            async with asyncio.timeout(self.timeout):
+            async with asyncio.timeout(tool.timeout or self.timeout):
                 # The arguments stay one dict: nothing the model sends can become a keyword
                 # that changes which tool runs.
                 result = await tool.handler(arguments)
@@ -194,6 +195,9 @@ class Registry:
             if tool.untrusted:
                 self.taint.touch(name, tool.quarantine)
             return result
+        except TimeoutError:
+            limit = (self.tools[name].timeout if name in self.tools else None) or self.timeout
+            return {"error": f"{name} did not finish within {limit:.0f} seconds and was stopped."}
         except Exception as exc:  # noqa: BLE001 - tool failures become observations
             return {"error": f"{type(exc).__name__}: {exc}"}
 

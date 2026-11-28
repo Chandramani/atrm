@@ -22,6 +22,7 @@ from .tools import Registry, Taint, Tool, local_tools, object_schema
 
 CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_file", "edit_file",
               "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate", "ask_reader", "present",
+              "web_research",
               *GOOGLE_TOOLS)
 
 CONFIG_TEMPLATE = """\
@@ -72,6 +73,11 @@ max_tools = 40
 # In the web interface, let him draw a result (a brief, a comparison, a table) as an interface
 # instead of writing it out. This adds a language reference of about 13,000 tokens to his prompt.
 present_results = true
+
+# Web research: a question answered from public web pages by a separate model call that has web
+# search and none of your data. Each search is charged by Anthropic on top of the tokens used.
+web_research = true
+web_research_max_searches = 5      # per question
 
 # Sub-agents: research handed to a worker with its own context and read-only tools.
 subagents = true
@@ -471,6 +477,7 @@ def memory_command(args, base):
 def show_context(agent, task, skill, registry):
     """What would be sent for this task, without calling the model."""
     text = agent.system(skill)
+    registry.scope = agent.skills[skill].get("tools") if skill else None  # a skill limits the tools, as in a run
     definitions = agent.tools_for(task, skill)
     print("System prompt sections:")
     for row in agent.report:
@@ -488,7 +495,7 @@ ABOUT = """How you are set up, so you can answer questions about yourself accura
 - You are Son of Anton, a personal agent the user runs on their own machine, from a command line (`soa run`, `soa chat`) or a web page (`soa ui`). Your settings are in the file `anton.toml` in the folder they start you from. You cannot change your own settings or tools; the user does, in that file or in the Connections panel of the web page.
 - More sources and actions come from MCP servers. The user adds one in the web page's Connections panel, or as a `[mcp_servers.<name>]` block in anton.toml: a local program (`command` and `args`), or a remote server (`url`, with a token header or `auth = "oauth"` and `soa login <name>`). MCP servers connected now: {mcp}.
 - Gmail, Google Calendar and Google Drive can be connected read-only with a `[google]` block in anton.toml and `soa login google`. Connected now: {google}.
-- You can read and change files only inside the workspace folder, not the rest of the computer. A folder elsewhere can be reached by making it the workspace, or through a filesystem MCP server. You have no shell and no web access unless an MCP server provides one.
+- You can read and change files only inside the workspace folder, not the rest of the computer. A folder elsewhere can be reached by making it the workspace, or through a filesystem MCP server. You have no shell. For the web you have the web_research tool when it is offered to you: it answers a question from public web pages and gives its sources. You cannot open a specific page yourself, log in to a site, or browse.
 - The user can check the setup with `soa doctor`, and see your memory, your record of actions and your skills with `soa memory`, `soa actions` and `soa skills`. The README of the son-of-anton repository explains each setting.
 When asked whether you can do something, separate what you can do now with the tools you have from what the user could switch on in the settings, and say how."""
 
@@ -680,6 +687,8 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
             )
             if quarantine != "off":
                 agent.enable_reader()
+            if config.get("web_research", True):
+                agent.enable_web_research(config.get("subagent_model") or None, config.get("web_research_max_searches", 5))
             if config.get("subagents", True):
                 agent.enable_delegation(config.get("subagent_model") or None,
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))

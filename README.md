@@ -229,6 +229,24 @@ Because unattended runs refuse anything not allowlisted, name what the job may d
 
 The exit status is 0 when the task finished, 2 when it hit the step limit, 3 when the model stopped early, and 1 on an error.
 
+## Web research
+
+Son of Anton can answer a question from the public web with `web_research`. He does not browse himself. He hands one self-contained question to a separate model call that has web search and nothing else: none of your files, mail or memory, and no other tools. It searches, reads, and returns a report with its sources.
+
+```text
+$ soa run "Who merged with Highspot in 2026, and when was it announced? Give sources."
+  → web_research(question=Who acquired or merged with Highspot (sales enabl…)
+    ✓ 3,467 chars · outside content
+2 steps · 66,131 tokens in (3,742 from cache) · 2,589 out · $0.154
+```
+
+- **Only the question leaves.** It is a tool that can send, so it follows the same rule as any other: once a session holds both your private data and outside content, he asks before researching, and the prompt shows the question.
+- **The report is outside content.** It is marked as such, and allowlisted actions ask again after it, as they do after reading mail.
+- **Sources come with it.** The report lists the pages it drew on, and in the web interface they are links.
+- **It is research by question.** He cannot open a page you name, log in to a site, or browse. For those, connect an MCP server that does.
+
+A question typically costs ten to twenty cents, since search results are large, plus Anthropic's charge per search. `web_research_max_searches` (5 by default) limits the searches per question, `subagent_model` makes the researcher a cheaper model, and `web_research = false` turns it off.
+
 ## Connect sources and actions through MCP
 
 Add a server in the web interface's Connections panel, or by hand: each `[mcp_servers.<name>]` block in `anton.toml` adds one server. Its tools appear to the agent as `<name>__<tool>`.
@@ -519,6 +537,7 @@ Design points:
 | `memory`, `memory_budget_tokens`, `record_episodes` | Long-term memory on or off, how much of it goes in the prompt, and whether each run leaves a record |
 | `offload_chars` | A tool result longer than this goes to the scratchpad |
 | `max_tools` | Offer only the best-matching tools when there are more than this |
+| `web_research`, `web_research_max_searches` | Web research on or off, and the most searches per question |
 | `subagents`, `subagent_model`, `subagent_max_steps`, `max_subagents` | Sub-agents on or off, their model, and their limits |
 | `token_store` | Where OAuth tokens are kept: `keychain` (the default) or `file` |
 | `[google]` | Read-only Gmail, Calendar and Drive: the OAuth client and which services |
@@ -529,7 +548,7 @@ Design points:
 
 Workspace text, the selected skill, the conversation history and tool results are sent to the model you configure. Sessions, long-term memory and the scratchpad are plain text under `.anton/`, readable only by you and ignored by Git; delete a session file to forget it, and use `anton memory forget` for a memory. Each run adds a one-line record to memory unless `record_episodes` is off. Keep secrets out of the workspace.
 
-The workspace check stops path traversal, symlink escapes and hidden files for the built-in tools. It is not an operating system sandbox. There is no shell tool. Files over 5 MB are not opened, one read returns at most 40,000 characters, and a larger tool result is moved to the scratchpad. Memory search and tool selection match words, not meaning, so they find what shares vocabulary with the question. A tool call times out after 60 seconds. Run one writer per session at a time.
+The workspace check stops path traversal, symlink escapes and hidden files for the built-in tools. It is not an operating system sandbox. There is no shell tool. A tool call times out after 60 seconds; web research, sub-agents and reader questions have longer limits. Files over 5 MB are not opened, one read returns at most 40,000 characters, and a larger tool result is moved to the scratchpad. Memory search and tool selection match words, not meaning, so they find what shares vocabulary with the question. Run one writer per session at a time.
 
 A model can still be persuaded by text in a document; what stops the damage is that actions need approval and allowlists are suspended once outside content is read. Files in the workspace are treated as your own unless Son of Anton wrote them in a tainted session or they sit in a folder listed in `untrusted_paths`. The protection does not cover what the agent says: a hostile document can still make an answer wrong.
 
@@ -541,7 +560,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), the web server (streaming, approvals that pause and resume, access control, adding and removing connections), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), web research (the isolated call, its sources, and the review of the question), the web server (streaming, approvals that pause and resume, access control, adding and removing connections), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 

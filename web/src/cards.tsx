@@ -34,6 +34,8 @@ const LABELS: Record<string, string> = {
   save_note: "Saved a working note",
   delegate: "Sub-agent",
   ask_reader: "Asked the reader",
+  web_research: "Researched on the web",
+  present: "Drew a view",
   gmail_search: "Searched Gmail",
   gmail_read: "Read an email",
   gmail_thread: "Read a conversation",
@@ -328,6 +330,28 @@ function Present({ parameters, status }: ToolProps) {
   );
 }
 
+function WebResearch({ name, parameters, status, result }: ToolProps) {
+  const parsed = parseResult(result);
+  const data = parsed.data ?? {};
+  const sources: { title: string; url: string }[] = Array.isArray(data.sources) ? data.sources : [];
+  const host = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+  return (
+    <Shell name={name} status={status} parsed={parsed} open={status === "complete" && !parsed.failed}
+           summary={<>{shorten(parameters?.question, 60)} <span className="soa-muted">{status === "complete" && !parsed.failed ? `${sources.length} sources` : status !== "complete" ? "searching…" : ""}</span></>}>
+      {parsed.quarantined ? <Quarantined data={data} /> : data.answer ? <Pre text={data.answer} lines={12} /> : null}
+      {sources.length ? (
+        <div className="soa-sources">
+          {sources.map((source) => (
+            <a key={source.url} href={source.url} target="_blank" rel="noreferrer noopener" title={source.url}>
+              <span className="soa-chip">{host(source.url)}</span> {shorten(source.title || source.url, 60)}
+            </a>
+          ))}
+        </div>
+      ) : null}
+    </Shell>
+  );
+}
+
 export function Generic({ name, parameters, status, result }: ToolProps) {
   const parsed = parseResult(result);
   const args = parameters && Object.keys(parameters).length ? Object.entries(parameters).map(([k, v]) => `${k}=${shorten(v, 40)}`).join(", ") : "";
@@ -344,7 +368,7 @@ const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
   search_files: Search, list_files: Files,
   gmail_search: Mail, gmail_read: Mail, gmail_thread: Mail,
   calendar_events: Agenda, drive_search: DriveFiles,
-  delegate: Delegate, remember: Memory, recall: Memory, ask_reader: Reader, present: Present,
+  delegate: Delegate, remember: Memory, recall: Memory, ask_reader: Reader, present: Present, web_research: WebResearch,
 };
 
 export function ToolCard(props: ToolProps) {

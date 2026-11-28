@@ -157,3 +157,19 @@ async def test_compaction_replaces_history_with_a_summary():
     assert "a call is on Thursday" in short[0]["content"]
     with pytest.raises(RuntimeError):
         await compact(fake_client(response([])), "m", history)
+
+
+async def test_a_tool_can_have_its_own_time_limit():
+    import asyncio
+
+    from son_of_anton.tools import Tool
+
+    async def slow(arguments):
+        await asyncio.sleep(0.2)
+        return "done"
+
+    registry = Registry(None, timeout=0.05)
+    registry.add(Tool("quick_limit", "x", {"type": "object"}, slow, False))
+    registry.add(Tool("own_limit", "x", {"type": "object"}, slow, False, timeout=2))
+    assert await registry.execute("quick_limit", {}) == {"error": "quick_limit did not finish within 0 seconds and was stopped."}
+    assert await registry.execute("own_limit", {}) == "done"

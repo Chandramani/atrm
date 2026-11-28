@@ -46,6 +46,11 @@ max_tools = 40
 # instead of writing it out. This adds a language reference of about 13,000 tokens to his prompt.
 present_results = true
 
+# Web research: a question answered from public web pages by a separate model call that has web
+# search and none of your data. Each search is charged by Anthropic on top of the tokens used.
+web_research = true
+web_research_max_searches = 5      # per question
+
 # Sub-agents: research handed to a worker with its own context and read-only tools.
 subagents = true
 subagent_model = ""                # empty means the same model; a smaller one is cheaper
