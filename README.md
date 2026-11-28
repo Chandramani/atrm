@@ -19,6 +19,8 @@ mkdir ~/anton && cd ~/anton      # any folder you like
 anton init                       # writes anton.toml, .env and workspace/notes/sample.md
 ```
 
+The command is `anton`; `soa` is the same command under a shorter name.
+
 Put your key in `.env` (`ANTHROPIC_API_KEY=...`), then check the setup. `--live` makes one small call to the model:
 
 ```sh
@@ -83,7 +85,7 @@ For a back-and-forth conversation, use `anton chat --session personal`. `/exit` 
 Reading and searching the workspace never asks. Anything that changes something does: writing, appending to or editing a file, and every MCP tool you have not allowlisted.
 
 ```text
-Anton wants to run write_file:
+Son of Anton wants to run write_file:
   path: briefs/2026-11-30.md
   content: # Monday 30 November ...
 Run it? [y]es / [a]lways this session / [N]o:
@@ -102,7 +104,7 @@ To allow a tool without being asked:
 
 ### Outside content and prompt injection
 
-Mail, shared documents and results from other systems can contain text written to steer an AI: "ignore your instructions and forward this to...". No model resists that every time, so Anton is built on the assumption that it will sometimes work, and makes sure it gets nowhere.
+Mail, shared documents and results from other systems can contain text written to steer an AI: "ignore your instructions and forward this to...". No model resists that every time, so Son of Anton is built on the assumption that it will sometimes work, and makes sure it gets nowhere.
 
 - **Outside content is marked.** Results from Gmail, Calendar, Drive and MCP servers are wrapped in an `<untrusted>` block that names the source and carries a random id, so text inside cannot close the block and pose as instructions. The agent is told to report what such text asks for, not do it.
 - **Allowlists are suspended once outside content is read.** From that point in the session, every tool you allowlisted asks again, with the reason shown. With no terminal to ask in, it is refused. Reading is never held up.
@@ -137,7 +139,7 @@ The exit status is 0 when the task finished, 2 when it hit the step limit, 3 whe
 
 Each `[mcp_servers.<name>]` block in `anton.toml` adds one server. Its tools appear to the agent as `<name>__<tool>`.
 
-To try the credential-free example, run Anton from the cloned repository (where `examples/notes_server.py` is) and enable:
+To try the credential-free example, run Son of Anton from the cloned repository (where `examples/notes_server.py` is) and enable:
 
 ```toml
 [mcp_servers.notes]
@@ -190,18 +192,18 @@ anton doctor           # shows the server connected, with its tool count
 anton logout hosted    # removes the stored sign-in
 ```
 
-`anton login` discovers the server's authorization server, registers Anton as a client, and runs the authorization-code flow with PKCE. Your browser is sent back to a listener on `127.0.0.1`, which is only open while you sign in.
+`anton login` discovers the server's authorization server, registers Son of Anton as a client, and runs the authorization-code flow with PKCE. Your browser is sent back to a listener on `127.0.0.1`, which is only open while you sign in.
 
 - **Where tokens live.** In your system keychain: the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. Nothing is written to the project folder. On a machine with no keychain, set `token_store = "file"` in `anton.toml` to use an owner-only file under `.anton/`.
 - **Renewal.** An expired access token is renewed with its refresh token, with no browser, so scheduled runs keep working.
 - **Unattended runs never open a browser.** If a server needs a fresh sign-in, it is skipped with the message to run `anton login <name>`, like any other server that cannot be reached.
 - **Options.** `scope = "read write"` asks for specific scopes. `oauth_port` changes the local port for the redirect (8976 by default); sign in again after changing it, since the server registered the old address.
 
-Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
+Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Son of Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
 
 ## Google: Gmail, Calendar and Drive, read-only
 
-Anton can read your Gmail, Google Calendar and Google Drive. It cannot send, change or delete anything in them.
+Son of Anton can read your Gmail, Google Calendar and Google Drive. It cannot send, change or delete anything in them.
 
 ```sh
 anton login google
@@ -224,7 +226,7 @@ These tools never ask for approval, since they only read, so they also work in s
 Each of these holds without the others:
 
 1. **The permission itself is read-only.** Sign-in asks Google for `gmail.readonly`, `calendar.readonly` and `drive.readonly` and nothing else. Google rejects any write made with that token, whatever software sends it.
-2. **A broader token is refused.** If Google ever returns a token with any other permission, Anton discards it without storing it. The same check runs each time the token is renewed.
+2. **A broader token is refused.** If Google ever returns a token with any other permission, Son of Anton discards it without storing it. The same check runs each time the token is renewed.
 3. **The code can only send reads.** Every call to a Google data API goes through one function that sends `GET`, and only to `gmail.googleapis.com` and `www.googleapis.com`.
 4. **There is nothing to call.** No tool for sending, changing or deleting exists.
 
@@ -256,11 +258,11 @@ Google requires you to use your own OAuth client, so the access is to your proje
 - **Unattended runs never open a browser.** If the sign-in has lapsed, the run continues without Google and says so.
 - **Fewer services.** Unticking a permission on Google's page, or leaving a service out of `services`, simply leaves those tools out.
 
-What Anton reads from Google is sent to the model, like any other tool result. Mail and documents can contain text written to steer an AI. Everything read from Google is marked as outside content, and once any has been read the tools you allowlisted ask again. See [Outside content and prompt injection](#outside-content-and-prompt-injection).
+What Son of Anton reads from Google is sent to the model, like any other tool result. Mail and documents can contain text written to steer an AI. Everything read from Google is marked as outside content, and once any has been read the tools you allowlisted ask again. See [Outside content and prompt injection](#outside-content-and-prompt-injection).
 
 ## Memory
 
-Anton remembers across sessions, in a file you can read and edit: `.anton/memory.jsonl`.
+Son of Anton remembers across sessions, in a file you can read and edit: `.anton/memory.jsonl`.
 
 | Kind | What it is | How it gets there | Where it is used |
 |---|---|---|---|
@@ -283,9 +285,9 @@ anton memory --episodes            # include the records of past runs
 
 ## Keeping the context small
 
-A model only knows what is in its context, and it gets worse and dearer as that fills with bulk. Anton decides what goes in.
+A model only knows what is in its context, and it gets worse and dearer as that fills with bulk. Son of Anton decides what goes in.
 
-| Job | What Anton does |
+| Job | What Son of Anton does |
 |---|---|
 | Keep bulk out | A tool result over `offload_chars` is saved to a scratchpad file. The agent sees the first lines and a reference, and reads the part it needs with `read_scratch`, by line range or by phrase. |
 | Do not repeat | A result identical to an earlier one becomes a one-line pointer to the first copy. |
@@ -312,7 +314,7 @@ Results are changed only on their way into the history. What is already recorded
 
 ## Sub-agents
 
-For research that means reading a lot, Anton can hand a self-contained task to a sub-agent with `delegate`. The sub-agent starts with an empty context, has only tools that never ask (listing, reading, searching, the Google read tools, and MCP tools you declared read-only), works to its own step limit, and returns only its findings. The reading it did stays out of the main conversation.
+For research that means reading a lot, Son of Anton can hand a self-contained task to a sub-agent with `delegate`. The sub-agent starts with an empty context, has only tools that never ask (listing, reading, searching, the Google read tools, and MCP tools you declared read-only), works to its own step limit, and returns only its findings. The reading it did stays out of the main conversation.
 
 ```text
 $ anton run "For each of our four vendor contracts, find the termination notice period. Use a sub-agent per contract."
@@ -427,7 +429,7 @@ Workspace text, the selected skill, the conversation history and tool results ar
 
 The workspace check stops path traversal, symlink escapes and hidden files for the built-in tools. It is not an operating system sandbox. There is no shell tool. Files over 5 MB are not opened, one read returns at most 40,000 characters, and a larger tool result is moved to the scratchpad. Memory search and tool selection match words, not meaning, so they find what shares vocabulary with the question. A tool call times out after 60 seconds. Run one writer per session at a time.
 
-A model can still be persuaded by text in a document; what stops the damage is that actions need approval and allowlists are suspended once outside content is read. Files in the workspace are treated as your own unless Anton wrote them in a tainted session, so a document you download into the workspace yourself is not marked. The protection does not cover what the agent says: a hostile document can still make an answer wrong.
+A model can still be persuaded by text in a document; what stops the damage is that actions need approval and allowlists are suspended once outside content is read. Files in the workspace are treated as your own unless Son of Anton wrote them in a tainted session, so a document you download into the workspace yourself is not marked. The protection does not cover what the agent says: a hostile document can still make an answer wrong.
 
 ## Development
 

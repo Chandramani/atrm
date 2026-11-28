@@ -73,7 +73,7 @@ cache_read = 0.10
 
 # Google: read-only access to Gmail, Calendar and Drive. Create an OAuth client of type
 # "Desktop app" in Google Cloud, download its JSON next to this file, then run
-# `anton login google`. Anton asks Google for read-only permission and nothing else.
+# `anton login google`. Son of Anton asks Google for read-only permission and nothing else.
 # [google]
 # credentials_file = "google_client.json"   # or: client_id = "${GOOGLE_CLIENT_ID}" and client_secret = "${GOOGLE_CLIENT_SECRET}"
 # services = ["gmail", "calendar", "drive"]
@@ -255,7 +255,7 @@ def make_approver(yes):
             return True
         if not sys.stdin.isatty():
             return False
-        print(f"\nAnton wants to run {name}:")
+        print(f"\nSon of Anton wants to run {name}:")
         if reason:
             print(f"  ! {reason}")
         for key, value in arguments.items():
@@ -598,7 +598,7 @@ async def run(args):
                 store.remember("episode", f"{datetime.now():%Y-%m-%d} [{args.session}] Asked: {brief(task, 160)} "
                                           f"{outcome}", source=args.session)
             note(usage_line(result, pricing))
-            print(result.answer if args.command == "run" else f"\nAnton> {result.answer}\n")
+            print(result.answer if args.command == "run" else f"\nSon of Anton> {result.answer}\n")
             if registry.denied and not sys.stdin.isatty() and not args.yes:
                 note("Refused because there is no terminal to ask in: "
                      + ", ".join(sorted(set(registry.denied)))
@@ -652,9 +652,9 @@ def main(argv=None):
         print("\nStopped. Finished steps are saved in the session.", file=sys.stderr)
         code = 130
     except UserError as exc:
-        print(f"Anton: {exc}", file=sys.stderr)
+        print(f"Son of Anton: {exc}", file=sys.stderr)
         code = 1
     except Exception as exc:  # noqa: BLE001 - CLI error boundary
-        print(f"Anton: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"Son of Anton: {type(exc).__name__}: {exc}", file=sys.stderr)
         code = 1
     raise SystemExit(code or 0)

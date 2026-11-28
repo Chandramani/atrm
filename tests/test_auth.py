@@ -41,7 +41,7 @@ def oauth_server():
 
 @pytest.fixture
 def browser(monkeypatch):
-    """Stands in for the person's browser: visits the sign-in page, which redirects to Anton."""
+    """Stands in for the person's browser: visits the sign-in page, which redirects to Son of Anton."""
     visited = []
 
     def open_url(url):

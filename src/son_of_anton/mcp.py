@@ -38,7 +38,7 @@ def flatten(result):
     """What the model reads from a tool result: its text, not the protocol envelope."""
     content = getattr(result, "content", None)
     if content is None:
-        return {"error": "The server asked for something Anton does not support (for example, input)."}
+        return {"error": "The server asked for something Son of Anton does not support (for example, input)."}
     texts = [block.text for block in content if getattr(block, "type", "") == "text"]
     text = "\n".join(texts)
     structured = getattr(result, "structured_content", None)

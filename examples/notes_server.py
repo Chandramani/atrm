@@ -1,6 +1,6 @@
 """A credential-free MCP source and action for local experimentation.
 
-Notes live in workspace/notes under the folder Anton starts this server in (the folder holding
+Notes live in workspace/notes under the folder Son of Anton starts this server in (the folder holding
 anton.toml), or in ANTON_NOTES_DIR when that is set.
 """
 
@@ -23,7 +23,7 @@ def list_notes() -> list[str]:
 
 @mcp.tool()
 def add_note(title: str, content: str) -> str:
-    """Create a note. Requires action approval in Anton."""
+    """Create a note. Requires action approval in Son of Anton."""
     if not title or not all(c.isalnum() or c in "-_" for c in title):
         raise ToolError("Use letters, digits, dashes or underscores for the title")
     ROOT.mkdir(parents=True, exist_ok=True)

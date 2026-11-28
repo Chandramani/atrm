@@ -7,7 +7,7 @@ BUILTIN = Path(__file__).parent / "builtin_skills"
 
 
 def load_skills(directory=None):
-    """The skills that ship with Anton, plus the user's own. A user skill replaces a built-in
+    """The skills that ship with Son of Anton, plus the user's own. A user skill replaces a built-in
     one of the same name."""
     skills = {}
     for source in (BUILTIN, directory):

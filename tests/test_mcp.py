@@ -24,7 +24,7 @@ async def test_real_stdio_server_discovery_and_action(tmp_path):
         approval.assert_not_awaited()
         assert await registry.execute("notes__add_note", {"title": "hello", "content": "world"}) == "Created hello.txt"
         approval.assert_awaited_once()
-        # The server runs in the folder holding the settings, wherever Anton was started.
+        # The server runs in the folder holding the settings, wherever Son of Anton was started.
         assert (tmp_path / "workspace/notes/hello.txt").read_text() == "world"
         assert await registry.execute("notes__list_notes", {}) == "hello.txt"
         failed = await registry.execute("notes__add_note", {"title": "bad title!", "content": "x"})

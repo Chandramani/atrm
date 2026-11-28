@@ -116,7 +116,7 @@ def signed_in(tmp_path, fake=None, clock=None, scope=READ_ONLY):
 
 
 def browser_approves(code="good-code", state=None):
-    """Stands in for the person approving in the browser: Google redirects back to Anton."""
+    """Stands in for the person approving in the browser: Google redirects back to Son of Anton."""
     visited = []
 
     def open_url(url):
