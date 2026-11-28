@@ -290,6 +290,7 @@ function Present({ parameters, status }: ToolProps) {
   const { outside, ask } = React.useContext(Session);
   const [notice, setNotice] = useState("");
   const [broken, setBroken] = useState(false);
+  const [source, setSource] = useState(false);
   const program: string = parameters?.ui ?? "";
 
   const onAction = (event: any) => {
@@ -316,6 +317,11 @@ function Present({ parameters, status }: ToolProps) {
         <Renderer response={program} library={library} isStreaming={status !== "complete"} onAction={onAction}
                   onError={(errors: any[]) => { if (status === "complete" && errors?.length && !program.includes("root")) setBroken(true); }} />
       )}
+      <div className="soa-present-foot">
+        <span>{broken ? "He tried to draw this view, but the program was not valid, so it is shown as written." : "Drawn by Son of Anton with OpenUI"}</span>
+        {broken ? null : <button className="soa-link" onClick={() => setSource(!source)}>{source ? "Hide source" : "Show source"}</button>}
+      </div>
+      {source && !broken ? <pre className="soa-pre">{program}</pre> : null}
       {outside ? <div className="soa-present-note">Drawn after reading outside content. It is for reading only.</div> : null}
       {notice ? <div className="soa-alert">{notice}</div> : null}
     </div>

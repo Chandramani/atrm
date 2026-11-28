@@ -77,6 +77,8 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 .soa-sub { margin-left: 22px; padding-left: 10px; border-left: 2px solid var(--soa-info-bg); position: relative; }
 .soa-sub-tag { font-size: 10.5px; color: var(--soa-info-ink); letter-spacing: .04em; text-transform: uppercase; }
 .soa-present { margin: 8px 0; }
+.soa-present-foot { display: flex; gap: 10px; align-items: center; font-size: 11.5px; color: var(--soa-muted); margin-top: 4px; }
+.soa-link { background: none; border: 0; padding: 0; font: inherit; color: var(--soa-accent); cursor: pointer; }
 .soa-present-note { font-size: 11.5px; color: var(--soa-warn-ink); margin-top: 4px; }
 .soa-approval { color: var(--soa-ink); border: 1px solid var(--soa-accent); border-radius: 12px; background: var(--soa-surface); padding: 12px 14px; margin: 8px 0; }
 .soa-approval-warn { border-color: var(--soa-warn-line); box-shadow: 0 0 0 3px var(--soa-warn-bg); }
