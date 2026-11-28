@@ -2,7 +2,7 @@
 
 A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read your Gmail, Calendar and Drive without being able to change them.
 
-It is a command-line program in about 3,000 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
+It is about 3,500 lines of Python with a command line and a web interface. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
 
 ## Start in five minutes
 
@@ -55,6 +55,26 @@ You have a renewal call with Northwind on Thursday at 3pm...
 ```
 
 The steps and the usage line go to stderr and the answer to stdout, so `anton run "..." > answer.md` saves only the answer. `--quiet` hides the steps.
+
+## Web interface
+
+`soa ui` opens Son of Anton in your browser: the same agent, sessions, memory and safeguards as the command line, with each tool call drawn as what it is.
+
+![The web interface asking for approval after reading a file from an outside folder](docs/web-ui.jpg)
+
+```sh
+pip install -e '.[dev,ui]'
+cd web && npm install && npm run build && cd ..     # once, and after changing the interface
+cd ~/anton && soa ui
+```
+
+- **Tool calls as cards.** A file read shows the file, a search groups its matches by file, Gmail results look like an inbox, calendar results like an agenda, a memory save shows what was saved, and a sub-agent's steps sit indented under its brief. Content from outside is badged, and quarantined content shows the reader's summary with anything it tried to instruct called out.
+- **Approvals in the conversation.** An action that needs a yes or no appears as a card with its arguments and the reasons for asking, including where each address or link came from. Approve, allow for the session, or deny, and the task carries on.
+- **A side panel** with the session's safety state, what he remembers, the record of recent actions, and the tools and skills available.
+
+It is built on two open-source pieces. The agent speaks [AG-UI](https://docs.ag-ui.com), an open protocol for streaming an agent's text, tool calls, state and pauses to an interface: `server.py` is a small AG-UI endpoint, and an approval is an AG-UI interrupt that ends the run until your answer starts the next one. The page is a React app built with [CopilotKit](https://docs.copilotkit.ai), which renders the chat and hands each tool call to the components in `web/src/cards.tsx`.
+
+The server listens on your machine only, and every request must carry a token it issues at start-up and writes only into the page it serves, so another site open in your browser cannot drive the agent. The page connects straight to the local agent using CopilotKit's option for local use. To offer it to other people over a network, put the agent behind CopilotKit's runtime and add sign-in.
 
 ## Three things to use it for
 
@@ -446,7 +466,8 @@ instructions + date + memory + skills      task + session history
 | `google.py` | Read-only sign-in to Google and the Gmail, Calendar and Drive read tools |
 | `safety.py` | Hidden-text removal, provenance of an action's arguments, the quarantine reader's briefs and vault, and the action log |
 | `skills.py` | Loading built-in and user skills |
-| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `run` and `chat` commands |
+| `server.py` | The web interface's server: an AG-UI endpoint that streams what the agent does and pauses for approvals |
+| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `ui`, `run` and `chat` commands, and the session setup both interfaces share |
 
 Design points:
 
@@ -502,7 +523,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), the web server (streaming, approvals that pause and resume, access control), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 

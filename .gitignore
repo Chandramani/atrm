@@ -10,3 +10,5 @@ workspace/
 dist/
 google_client.json
 client_secret*.json
+web/node_modules/
+src/son_of_anton/web/

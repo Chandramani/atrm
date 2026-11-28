@@ -1,0 +1,372 @@
+"""Son of Anton over the AG-UI protocol, for a web interface.
+
+One endpoint, POST /agent, takes an AG-UI run request and streams back AG-UI events: text, tool
+calls and their results, sub-agents, and state. An action that needs approval ends the run with an
+interrupt; the next request on the same thread carries the answer and the task carries on.
+
+The server listens on this machine only. Every request must carry the token that was issued when
+the server started and is given only to the page it serves, so another site open in the browser
+cannot drive the agent.
+"""
+
+import asyncio
+import hmac
+import json
+import re
+import secrets
+import time
+import uuid
+from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
+
+import anthropic
+from ag_ui.core import (
+    Interrupt,
+    RunAgentInput,
+    RunErrorEvent,
+    RunFinishedEvent,
+    RunFinishedInterruptOutcome,
+    RunFinishedSuccessOutcome,
+    RunStartedEvent,
+    StateSnapshotEvent,
+    SubagentFinishedEvent,
+    SubagentFinishedSuccessOutcome,
+    SubagentStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+    TokenUsage,
+    ToolCallArgsEvent,
+    ToolCallEndEvent,
+    ToolCallResultEvent,
+    ToolCallStartEvent,
+)
+from ag_ui.encoder import EventEncoder
+from starlette.applications import Starlette
+from starlette.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    Response,
+    StreamingResponse,
+)
+from starlette.routing import Route
+
+from . import cli
+from .safety import ActionLog
+
+WEB = Path(__file__).parent / "web"
+APPROVAL_SCHEMA = {"type": "object", "required": ["approved"],
+                   "properties": {"approved": {"type": "boolean"}, "always": {"type": "boolean"}}}
+
+
+class Thread:
+    """One conversation in the web interface: its live session, the task in progress, and any
+    approval that is waiting for an answer."""
+
+    def __init__(self, thread_id, live_factory):
+        self.thread_id = thread_id
+        self.name = "ui-" + (re.sub(r"[^a-zA-Z0-9_-]", "", thread_id)[:40] or "session")
+        self.live_factory = live_factory
+        self.stack = AsyncExitStack()
+        self.live = None
+        self.queue = asyncio.Queue()
+        self.task = None
+        self.waiting = {}  # interrupt id -> the future the paused action is waiting on
+        self.tools = {}  # tool call id -> what the interface should know about its result
+        self.usage = {}
+        self.step_message = None  # the message id that tool calls in the current step attach to
+
+    async def open(self):
+        if self.live is None:
+            self.live = await self.stack.enter_async_context(
+                self.live_factory(self.name, self.approve, self.observe))
+        return self.live
+
+    async def close(self):
+        if self.task and not self.task.done():
+            self.task.cancel()
+        for future in self.waiting.values():
+            future.cancel()
+        await self.stack.aclose()
+
+    # ----------------------------------------------------- what the agent tells us
+
+    def emit(self, event):
+        self.queue.put_nowait(("event", event))
+
+    def observe(self, event):
+        """Turn one thing the agent did into the AG-UI events that describe it."""
+        sub = f"{self.thread_id}-sub-{event['subagent']}" if event.get("subagent") else None
+        kind = event["type"]
+        if kind == "text":
+            if not event["text"].strip() or sub:
+                return  # a sub-agent's reply is shown on its own card, as the result of the delegate call
+            message = str(uuid.uuid4())
+            self.step_message = None if event.get("final") else message
+            self.emit(TextMessageStartEvent(message_id=message, role="assistant"))
+            self.emit(TextMessageContentEvent(message_id=message, delta=event["text"]))
+            self.emit(TextMessageEndEvent(message_id=message))
+        elif kind == "tool_start":
+            if event.get("subagent"):  # known from the start, so the interface can show whose step it is
+                self.tools[event["id"]] = {"note": "", "outside": False, "failed": False, "subagent": event["subagent"]}
+                self.emit(StateSnapshotEvent(snapshot=self.state()))
+            self.emit(ToolCallStartEvent(tool_call_id=event["id"], tool_call_name=event["name"],
+                                         parent_message_id=None if sub else self.step_message, subagent_run_id=sub))
+            self.emit(ToolCallArgsEvent(tool_call_id=event["id"], subagent_run_id=sub,
+                                        delta=json.dumps(event["input"], ensure_ascii=False)))
+            self.emit(ToolCallEndEvent(tool_call_id=event["id"], subagent_run_id=sub))
+        elif kind == "tool_end":
+            self.tools[event["id"]] = {"note": event.get("note") or "", "outside": bool(event.get("outside")),
+                                       "failed": bool(event.get("failed")), "subagent": event.get("subagent")}
+            self.emit(ToolCallResultEvent(message_id=str(uuid.uuid4()), tool_call_id=event["id"], role="tool",
+                                          content=event["content"], subagent_run_id=sub))
+            self.emit(StateSnapshotEvent(snapshot=self.state()))
+        elif kind == "subagent_start":
+            self.emit(SubagentStartedEvent(subagent_run_id=f"{self.thread_id}-sub-{event['number']}",
+                                           name=f"Sub-agent {event['number']}", description=event["task"][:500],
+                                           parent_tool_call_id=event.get("call_id")))
+        elif kind == "subagent_end":
+            self.emit(SubagentFinishedEvent(subagent_run_id=f"{self.thread_id}-sub-{event['number']}",
+                                            outcome=SubagentFinishedSuccessOutcome(type="success")))
+
+    async def approve(self, name, arguments, reason=""):
+        """Pause on an action that needs a person: end the run with an interrupt and wait."""
+        from .agent import CURRENT_CALL
+
+        interrupt = Interrupt(
+            id=str(uuid.uuid4()), reason="tool_call", tool_call_id=CURRENT_CALL.get(),
+            message=f"Son of Anton wants to run {name}.", response_schema=APPROVAL_SCHEMA,
+            metadata={"ag-ui:tool-execution": "server", "tool": name, "arguments": arguments,
+                      "reasons": reason.splitlines()})
+        future = asyncio.get_running_loop().create_future()
+        self.waiting[interrupt.id] = future
+        self.queue.put_nowait(("interrupt", interrupt))
+        try:
+            return await future
+        finally:
+            self.waiting.pop(interrupt.id, None)
+
+    def state(self):
+        """What the side panel shows: the session's safety state, its tools and what it has used."""
+        live, taint = self.live, self.live.taint
+        return {"session": self.name, "model": live.config["model"],
+                "outside_content": taint.source, "private_data": taint.private,
+                "tools": self.tools, "usage": self.usage}
+
+    # ------------------------------------------------------------ running a task
+
+    def start(self, task, skill=None):
+        if self.task and not self.task.done():
+            raise RuntimeError("Son of Anton is still working on the previous message in this conversation.")
+        self.task = asyncio.create_task(self._run(task, skill))
+
+    async def _run(self, task, skill):
+        try:
+            result = await self.live.ask(task, skill)
+            used = result.usage
+            cost = used.cost(self.live.pricing)
+            self.usage = {"steps": result.steps, "input_tokens": used.input_tokens + used.cache_read_tokens + used.cache_write_tokens,
+                          "cached_tokens": used.cache_read_tokens, "output_tokens": used.output_tokens,
+                          "cost": round(cost, 4) if cost is not None else None, "status": result.status}
+            self.queue.put_nowait(("finished", result))
+        except anthropic.APIError as error:
+            self.queue.put_nowait(("error", cli.explain(error)))
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - reported to the interface, not raised into the server
+            self.queue.put_nowait(("error", f"{type(error).__name__}: {error}"))
+
+    def resume(self, entries):
+        """Deliver the person's answers to the actions that were waiting for them."""
+        answered = {entry.interrupt_id: entry for entry in entries}
+        if set(answered) != set(self.waiting):
+            raise RuntimeError("That approval is no longer waiting. It may have expired when the server restarted.")
+        for interrupt_id, entry in answered.items():
+            payload = entry.payload if isinstance(entry.payload, dict) else {}
+            approved = entry.status == "resolved" and payload.get("approved") is True
+            self.waiting[interrupt_id].set_result("always" if approved and payload.get("always") else approved)
+
+    async def stream(self, run_id, encoder):
+        """The events of one run, ending when the task finishes, fails, or needs an approval."""
+        finished = False
+        try:
+            yield encoder.encode(RunStartedEvent(thread_id=self.thread_id, run_id=run_id))
+            yield encoder.encode(StateSnapshotEvent(snapshot=self.state()))
+            while True:
+                kind, payload = await self.queue.get()
+                if kind == "event":
+                    yield encoder.encode(payload)
+                    continue
+                finished = True
+                if kind == "interrupt":
+                    yield encoder.encode(RunFinishedEvent(
+                        thread_id=self.thread_id, run_id=run_id,
+                        outcome=RunFinishedInterruptOutcome(type="interrupt", interrupts=[payload])))
+                elif kind == "finished":
+                    yield encoder.encode(StateSnapshotEvent(snapshot=self.state()))
+                    used = payload.usage
+                    yield encoder.encode(RunFinishedEvent(
+                        thread_id=self.thread_id, run_id=run_id, outcome=RunFinishedSuccessOutcome(type="success"),
+                        result={"status": payload.status, "steps": payload.steps},
+                        usage=[TokenUsage(provider="anthropic", model=self.live.config["model"],
+                                          input_tokens=used.input_tokens, output_tokens=used.output_tokens,
+                                          cached_input_tokens=used.cache_read_tokens,
+                                          cache_write_input_tokens=used.cache_write_tokens)]))
+                else:
+                    yield encoder.encode(RunErrorEvent(message=payload))
+                return
+        finally:
+            if not finished and self.task and not self.task.done():
+                self.task.cancel()  # the page went away mid-task; finished steps are already saved
+
+
+def task_from(run_input):
+    """The text of the newest user message in a run request."""
+    for message in reversed(run_input.messages):
+        if message.role == "user":
+            content = message.content
+            if isinstance(content, str):
+                return content.strip()
+            return " ".join(getattr(part, "text", "") for part in content).strip()
+    return ""
+
+
+def create_app(config, base, token=None, dev_origin=None, live_factory=None, max_threads=8):
+    """The web application. `live_factory(name, approve, observe)` opens a session; the default
+    builds a real one, and tests pass their own."""
+    token = token or secrets.token_urlsafe(24)
+    threads = {}
+
+    def default_factory(name, approve, observe):
+        return cli.open_session(config, base, name, approve, attended=True, observe=observe)
+
+    live_factory = live_factory or default_factory
+
+    def allowed(request):
+        """Only the page this server handed its token to may talk to it."""
+        origin = request.headers.get("origin")
+        own = {f"http://{request.headers.get('host', '')}"} | ({dev_origin} if dev_origin else set())
+        if origin and origin not in own:
+            return False
+        return hmac.compare_digest(request.headers.get("x-soa-token", ""), token)
+
+    def cors(response, request):
+        if dev_origin and request.headers.get("origin") == dev_origin:
+            response.headers["access-control-allow-origin"] = dev_origin
+            response.headers["access-control-allow-headers"] = "content-type, accept, x-soa-token"
+        return response
+
+    async def thread_for(thread_id):
+        if thread_id not in threads:
+            while len(threads) >= max_threads:  # the oldest idle conversation makes room
+                idle = next((k for k, t in threads.items() if not (t.task and not t.task.done())), None)
+                if idle is None:
+                    raise RuntimeError("Too many conversations are running. Wait for one to finish.")
+                await threads.pop(idle).close()
+            threads[thread_id] = Thread(thread_id, live_factory)
+        await threads[thread_id].open()
+        return threads[thread_id]
+
+    async def agent(request):
+        if request.method == "OPTIONS":
+            return cors(Response(status_code=204), request)
+        if not allowed(request):
+            return JSONResponse({"error": "This request did not come from Son of Anton's own page."}, status_code=403)
+        run_input = RunAgentInput.model_validate(await request.json())
+        encoder = EventEncoder(accept=request.headers.get("accept"))
+
+        async def failed(message):
+            yield encoder.encode(RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id))
+            yield encoder.encode(RunErrorEvent(message=message))
+
+        try:
+            thread = await thread_for(run_input.thread_id)
+            if run_input.resume:
+                thread.resume(run_input.resume)
+            elif thread.waiting:
+                raise RuntimeError("An action is waiting for your approval. Answer it before sending a new message.")
+            else:
+                task = task_from(run_input)
+                if not task:
+                    raise RuntimeError("There was no message to act on.")
+                props = run_input.forwarded_props if isinstance(run_input.forwarded_props, dict) else {}
+                skill = props.get("skill") or None
+                if skill and skill not in thread.live.skills:
+                    raise RuntimeError(f"Unknown skill: {skill}.")
+                thread.start(task, skill)
+            body = thread.stream(run_input.run_id, encoder)
+        except cli.UserError as error:
+            body = failed(str(error))
+        except Exception as error:  # noqa: BLE001 - shown in the chat
+            body = failed(str(error) or type(error).__name__)
+        return cors(StreamingResponse(body, media_type=encoder.get_content_type(),
+                                      headers={"cache-control": "no-store"}), request)
+
+    async def info(request):
+        """What the side panel shows about the setup: tools, skills, memory and recent actions."""
+        if request.method == "OPTIONS":
+            return cors(Response(status_code=204), request)
+        if not allowed(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        thread = threads.get(request.query_params.get("thread", ""))
+        data = {"model": config["model"], "workspace": str(base / config.get("workspace", "workspace")),
+                "actions": ActionLog(base / ".anton" / "actions.log").recent(15)[::-1]}
+        if thread and thread.live:
+            live = thread.live
+            data["session"] = thread.name
+            data["skills"] = [{"name": name, "description": skill["description"]} for name, skill in live.skills.items()]
+            data["tools"] = [{"name": t.name, "asks": t.requires_approval and t.name not in live.registry.auto_approve,
+                              "outside": t.untrusted, "sends": t.network} for t in live.registry.tools.values()]
+            data["memory"] = [m for m in (live.store.active() if live.store else []) if m["kind"] != "episode"]
+            data["google"] = live.google_services
+            connections = getattr(live, "connections", None)
+            data["mcp"] = {"connected": sorted(connections.connected) if connections else [],
+                           "failed": dict(connections.failed) if connections else {}}
+        return cors(JSONResponse(data), request)
+
+    async def page(request):
+        index = WEB / "index.html"
+        if not index.exists():
+            return HTMLResponse("<h1>Son of Anton</h1><p>The web interface has not been built. "
+                                "Run <code>npm install &amp;&amp; npm run build</code> in the <code>web</code> folder.</p>",
+                                status_code=503)
+        return HTMLResponse(index.read_text().replace("__SOA_TOKEN__", token), headers={"cache-control": "no-store"})
+
+    async def asset(request):
+        target = (WEB / "assets" / request.path_params["path"]).resolve()
+        if not target.is_relative_to((WEB / "assets").resolve()) or not target.is_file():
+            return Response(status_code=404)
+        return FileResponse(target)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        for thread in list(threads.values()):  # close every session's connections on the way out
+            await thread.close()
+
+    app = Starlette(routes=[Route("/agent", agent, methods=["POST", "OPTIONS"]),
+                            Route("/api/info", info, methods=["GET", "OPTIONS"]),
+                            Route("/assets/{path:path}", asset), Route("/", page)],
+                    lifespan=lifespan)
+    app.state.token, app.state.threads, app.state.started = token, threads, time.time()
+    return app
+
+
+async def serve(config, base, port=8765, open_browser=True, dev=False):
+    """Run the web interface on this machine until interrupted."""
+    import uvicorn
+
+    dev_origin = "http://localhost:5173" if dev else None
+    app = create_app(config, base, dev_origin=dev_origin)
+    address = f"http://127.0.0.1:{port}"
+    print(f"Son of Anton is at {address}  (Ctrl-C to stop)")
+    if dev:
+        print(f"Development: run `npm run dev` in web/ with VITE_SOA_TOKEN={app.state.token}")
+    elif open_browser:
+        import webbrowser
+
+        asyncio.get_running_loop().call_later(0.8, webbrowser.open, address)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    await server.serve()
+    return 0
