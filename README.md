@@ -2,7 +2,7 @@
 
 A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read your Gmail, Calendar and Drive without being able to change them.
 
-It is a command-line program in about 2,300 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
+It is a command-line program in about 2,400 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
 
 ## Start in five minutes
 
