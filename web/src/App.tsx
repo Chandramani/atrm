@@ -11,6 +11,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
+import { type Connection, Connections } from "./connections";
 
 const AGENT = "son-of-anton";
 const SERVER = import.meta.env.DEV ? (import.meta.env.VITE_SOA_URL ?? "http://127.0.0.1:8765") : "";
@@ -36,7 +37,19 @@ type Info = {
   memory?: { id: string; kind: string; text: string }[];
   actions?: { time: string; session: string; tool: string; decision: string; after_outside_content: string | null; warnings: string[] }[];
   mcp?: { connected: string[]; failed: Record<string, string> };
+  connections?: Connection[];
 };
+
+// One way to talk to the server: every request carries the token the page was given.
+async function call(path: string, method = "GET", body?: unknown) {
+  const reply = await fetch(`${SERVER}${path}`, {
+    method, headers: { "x-soa-token": TOKEN, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Error(data.error ?? `The server answered ${reply.status}.`);
+  return data;
+}
 
 function Workspace() {
   // Every tool call is drawn as a card that fits what the tool does.
@@ -68,17 +81,17 @@ function Workspace() {
   };
   const [info, setInfo] = useState<Info>({});
   const [panel, setPanel] = useState(true);
+  const [refresh, setRefresh] = useState(0);
+  const thread = encodeURIComponent((live as any).threadId ?? "");
   const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length]);
 
   useEffect(() => {
     let cancelled = false;
-    const thread = (live as any).threadId ?? "";
-    fetch(`${SERVER}/api/info?thread=${encodeURIComponent(thread)}`, { headers: { "x-soa-token": TOKEN } })
-      .then((reply) => (reply.ok ? reply.json() : {}))
+    call(`/api/info?thread=${thread}`)
       .then((data) => { if (!cancelled) setInfo(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [stamp, live]);
+  }, [stamp, thread, refresh]);
 
   const usage = state.usage ?? {};
   return (
@@ -109,7 +122,11 @@ function Workspace() {
         <main className="soa-chat">
           <CopilotChat agentId={AGENT} labels={{ chatInputPlaceholder: "Ask Son of Anton to do something…" }} />
         </main>
-        {panel ? <Panel info={info} session={state.session} /> : null}
+        {panel ? (
+          <Panel info={info} session={state.session}
+                 call={(path, method, body) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body)}
+                 onChange={() => setRefresh((n) => n + 1)} />
+        ) : null}
       </div>
     </div>
     </Session.Provider>
@@ -117,7 +134,10 @@ function Workspace() {
   );
 }
 
-function Panel({ info, session }: { info: Info; session?: string }) {
+function Panel({ info, session, call, onChange }: {
+  info: Info; session?: string;
+  call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
+}) {
   return (
     <aside className="soa-panel">
       <section>
@@ -130,6 +150,7 @@ function Panel({ info, session }: { info: Info; session?: string }) {
           <div key={name} className="soa-row soa-row-bad"><span>{name}</span><span>{why}</span></div>
         ))}
       </section>
+      <Connections connections={info.connections ?? []} call={call} onChange={onChange} />
       <section>
         <h3>Memory</h3>
         {info.memory?.length ? info.memory.map((m) => (

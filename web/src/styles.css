@@ -76,6 +76,22 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 
 .soa-sub { margin-left: 22px; padding-left: 10px; border-left: 2px solid var(--soa-info-bg); position: relative; }
 .soa-sub-tag { font-size: 10.5px; color: var(--soa-info-ink); letter-spacing: .04em; text-transform: uppercase; }
+.soa-conn { padding: 6px 0; border-top: 1px dashed var(--soa-line); font-size: 12.5px; }
+.soa-conn:first-of-type { border-top: 0; }
+.soa-conn-top { display: flex; align-items: center; gap: 6px; }
+.soa-conn-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.soa-conn-actions { display: flex; gap: 12px; margin-top: 2px; font-size: 12px; }
+.soa-conn-message { font-size: 12px; margin-top: 6px; color: var(--soa-ink); }
+.soa-dot-idle { background: var(--soa-muted); }
+.soa-link-bad { color: var(--soa-bad-ink); }
+.soa-add { margin-top: 8px; width: 100%; }
+.soa-form { margin-top: 8px; padding: 10px; border: 1px solid var(--soa-line); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.soa-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--soa-muted); }
+.soa-form input:not([type=checkbox]), .soa-form select, .soa-form textarea { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 7px;
+  border: 1px solid var(--soa-line); background: var(--soa-bg); color: var(--soa-ink); width: 100%; }
+.soa-form .soa-check { flex-direction: row; align-items: flex-start; gap: 6px; color: var(--soa-ink); }
+.soa-tools-pick { border-top: 1px dashed var(--soa-line); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.soa-button:disabled { opacity: .5; cursor: default; }
 .soa-present { margin: 8px 0; }
 .soa-present-foot { display: flex; gap: 10px; align-items: center; font-size: 11.5px; color: var(--soa-muted); margin-top: 4px; }
 .soa-link { background: none; border: 0; padding: 0; font: inherit; color: var(--soa-accent); cursor: pointer; }

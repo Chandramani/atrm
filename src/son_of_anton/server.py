@@ -52,8 +52,10 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from . import cli
+from . import cli, settings
+from .mcp import MCPConnections
 from .safety import ActionLog
+from .tools import Registry
 
 WEB = Path(__file__).parent / "web"
 # The page may load nothing from anywhere but this server. An answer or a drawn interface that
@@ -87,6 +89,19 @@ class Thread:
             self.live = await self.stack.enter_async_context(
                 self.live_factory(self.name, self.approve, self.observe))
         return self.live
+
+    def busy(self):
+        return bool(self.task and not self.task.done()) or bool(self.waiting)
+
+    async def reload(self):
+        """Open the session again with the current settings. Its history is on disk, so the
+        conversation carries on. Does nothing while a task is running."""
+        if self.busy():
+            return False
+        await self.stack.aclose()
+        self.stack, self.live = AsyncExitStack(), None
+        await self.open()
+        return True
 
     async def close(self):
         if self.task and not self.task.done():
@@ -237,11 +252,12 @@ def task_from(run_input):
     return ""
 
 
-def create_app(config, base, token=None, dev_origin=None, live_factory=None, max_threads=8):
+def create_app(config, base, token=None, dev_origin=None, live_factory=None, max_threads=8, config_path=None):
     """The web application. `live_factory(name, approve, observe)` opens a session; the default
     builds a real one, and tests pass their own."""
     token = token or secrets.token_urlsafe(24)
     threads = {}
+    config_path = Path(config_path or base / "anton.toml")
 
     def default_factory(name, approve, observe):
         return cli.open_session(config, base, name, approve, attended=True, observe=observe, present=True)
@@ -260,6 +276,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         if dev_origin and request.headers.get("origin") == dev_origin:
             response.headers["access-control-allow-origin"] = dev_origin
             response.headers["access-control-allow-headers"] = "content-type, accept, x-soa-token"
+            response.headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
         return response
 
     async def thread_for(thread_id):
@@ -328,7 +345,99 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             connections = getattr(live, "connections", None)
             data["mcp"] = {"connected": sorted(connections.connected) if connections else [],
                            "failed": dict(connections.failed) if connections else {}}
+        data["connections"] = listed(thread)
         return cors(JSONResponse(data), request)
+
+    # ------------------------------------------------------------ MCP connections
+
+    def listed(thread=None):
+        """Every MCP server in the settings, with how it stands in this conversation."""
+        live = getattr(thread, "live", None)
+        connections = getattr(live, "connections", None)
+        return [settings.describe(name, block, getattr(connections, "connected", None), getattr(connections, "failed", None))
+                for name, block in config.get("mcp_servers", {}).items()]
+
+    async def probe(name, block, interactive=False):
+        """Try a connection and say what it offers. `interactive` allows a browser sign-in."""
+        registry = Registry(None)
+        attempt = MCPConnections({name: block}, registry, base, connect_timeout=330 if interactive else 20,
+                                 warn=lambda message: None, interactive=interactive,
+                                 token_store=config.get("token_store", "keychain"))
+        async with attempt:
+            if name in attempt.failed:
+                return {"ok": False, "reason": attempt.failed[name], "tools": []}
+            return {"ok": True, "reason": "", "tools": [
+                {"name": local.split("__", 1)[1], "description": (registry.tools[local].description or "")[:240]}
+                for local in attempt.connected[name]]}
+
+    async def apply_settings():
+        """Read the settings again and reopen every idle conversation with them."""
+        fresh, _ = cli.load_config(config_path)
+        config.clear()
+        config.update(fresh)
+        waiting = [thread.name for thread in threads.values() if not await thread.reload()]
+        return waiting
+
+    def guarded(handler):
+        async def wrapped(request):
+            if request.method == "OPTIONS":
+                return cors(Response(status_code=204), request)
+            if not allowed(request):
+                return JSONResponse({"error": "forbidden"}, status_code=403)
+            try:
+                return cors(await handler(request), request)
+            except (settings.SettingsError, cli.UserError) as error:
+                return cors(JSONResponse({"error": str(error)}, status_code=400), request)
+        return wrapped
+
+    def prepared(body):
+        """The settings block for what the interface sent, with any typed token made available."""
+        import os
+
+        name = body.get("name", "")
+        existing = config.get("mcp_servers", {}).get(name, {})
+        given = dict(body.get("settings") or {})
+        given["keep_token"] = bool(existing.get("headers"))  # an empty token box keeps the saved one
+        block, token = settings.clean(name, given)
+        if token:
+            os.environ[token[0]] = token[1]
+        return name, block, token
+
+    @guarded
+    async def connections(request):
+        thread = threads.get(request.query_params.get("thread", ""))
+        if request.method == "GET":
+            return JSONResponse({"connections": listed(thread)})
+        name, block, token = prepared(await request.json())
+        if token:
+            settings.set_secret(base / ".env", *token)
+        settings.save_server(config_path, name, block)
+        busy = await apply_settings()
+        return JSONResponse({"connections": listed(thread), "busy": busy})
+
+    @guarded
+    async def test_connection(request):
+        name, block, _ = prepared(await request.json())
+        return JSONResponse(await probe(name, block))
+
+    @guarded
+    async def sign_in(request):
+        name = request.path_params["name"]
+        block = config.get("mcp_servers", {}).get(name)
+        if block is None or block.get("auth") != "oauth":
+            raise settings.SettingsError(f"{name} is not a saved connection that signs in through the browser.")
+        result = await probe(name, block, interactive=True)
+        if result["ok"]:
+            await apply_settings()
+        return JSONResponse(result)
+
+    @guarded
+    async def remove_connection(request):
+        name = request.path_params["name"]
+        if not settings.remove_server(config_path, name):
+            raise settings.SettingsError(f"There is no connection called {name}.")
+        busy = await apply_settings()
+        return JSONResponse({"connections": listed(threads.get(request.query_params.get("thread", ""))), "busy": busy})
 
     async def page(request):
         index = WEB / "index.html"
@@ -354,18 +463,22 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
 
     app = Starlette(routes=[Route("/agent", agent, methods=["POST", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
+                            Route("/api/connections", connections, methods=["GET", "POST", "OPTIONS"]),
+                            Route("/api/connections/test", test_connection, methods=["POST", "OPTIONS"]),
+                            Route("/api/connections/{name}/login", sign_in, methods=["POST", "OPTIONS"]),
+                            Route("/api/connections/{name}", remove_connection, methods=["DELETE", "OPTIONS"]),
                             Route("/assets/{path:path}", asset), Route("/", page)],
                     lifespan=lifespan)
     app.state.token, app.state.threads, app.state.started = token, threads, time.time()
     return app
 
 
-async def serve(config, base, port=8765, open_browser=True, dev=False):
+async def serve(config, base, port=8765, open_browser=True, dev=False, config_path=None):
     """Run the web interface on this machine until interrupted."""
     import uvicorn
 
     dev_origin = "http://localhost:5173" if dev else None
-    app = create_app(config, base, dev_origin=dev_origin)
+    app = create_app(config, base, dev_origin=dev_origin, config_path=config_path)
     address = f"http://127.0.0.1:{port}"
     print(f"Son of Anton is at {address}  (Ctrl-C to stop)")
     if dev:

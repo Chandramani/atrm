@@ -73,11 +73,14 @@ cd ~/anton && soa ui
 - **Tool calls as cards.** A file read shows the file, a search groups its matches by file, Gmail results look like an inbox, calendar results like an agenda, a memory save shows what was saved, and a sub-agent's steps sit indented under its brief. Content from outside is badged, and quarantined content shows the reader's summary with anything it tried to instruct called out.
 - **Approvals in the conversation.** An action that needs a yes or no appears as a card with its arguments and the reasons for asking, including where each address or link came from. Approve, allow for the session, or deny, and the task carries on.
 - **Results drawn, not just written.** When an answer has structure, such as a comparison, a brief or a table of findings, he draws it: a header, a table, a chart, follow-up suggestions. He writes the view in [OpenUI Lang](https://www.openui.com), a compact language for interfaces, and the page renders it from OpenUI's fixed component library. Short answers stay as text.
+- **Connections you manage in the page.** Add an MCP server by address or as a local program, test it, tick which of its tools only read, sign in through your browser if it needs it, and remove it. Saving writes to `anton.toml` (keeping its comments) and applies to the open conversation from your next message. A token you type is kept in the private `.env` file, never in the settings.
 - **A side panel** with the session's safety state, what he remembers, the record of recent actions, and the tools and skills available.
 
 ![A contract comparison drawn as a table and chart](docs/web-ui-present.jpg)
 
 It is built on three open-source pieces. The agent speaks [AG-UI](https://docs.ag-ui.com), an open protocol for streaming an agent's text, tool calls, state and pauses to an interface: `server.py` is a small AG-UI endpoint, and an approval is an AG-UI interrupt that ends the run until your answer starts the next one. The page is a React app built with [CopilotKit](https://docs.copilotkit.ai), which renders the chat and hands each tool call to the components in `web/src/cards.tsx`. Drawn results use [OpenUI](https://www.openui.com): he calls a `present` tool whose argument is an OpenUI Lang program, and OpenUI's renderer draws it.
+
+![Adding an MCP server in the Connections panel](docs/web-ui-connections.jpg)
 
 What he draws is limited on purpose:
 
@@ -227,7 +230,7 @@ The exit status is 0 when the task finished, 2 when it hit the step limit, 3 whe
 
 ## Connect sources and actions through MCP
 
-Each `[mcp_servers.<name>]` block in `anton.toml` adds one server. Its tools appear to the agent as `<name>__<tool>`.
+Add a server in the web interface's Connections panel, or by hand: each `[mcp_servers.<name>]` block in `anton.toml` adds one server. Its tools appear to the agent as `<name>__<tool>`.
 
 To try the credential-free example, run Son of Anton from the cloned repository (where `examples/notes_server.py` is) and enable:
 
@@ -479,6 +482,7 @@ instructions + date + memory + skills      task + session history
 | `google.py` | Read-only sign-in to Google and the Gmail, Calendar and Drive read tools |
 | `safety.py` | Hidden-text removal, provenance of an action's arguments, the quarantine reader's briefs and vault, and the action log |
 | `skills.py` | Loading built-in and user skills |
+| `settings.py` | Adding and removing MCP servers in `anton.toml` for the web interface, with tokens kept in `.env` |
 | `server.py` | The web interface's server: an AG-UI endpoint that streams what the agent does and pauses for approvals |
 | `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `ui`, `run` and `chat` commands, and the session setup both interfaces share |
 
@@ -536,7 +540,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), the web server (streaming, approvals that pause and resume, access control), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), the web server (streaming, approvals that pause and resume, access control, adding and removing connections), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 
