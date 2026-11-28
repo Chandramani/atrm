@@ -1,38 +1,108 @@
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from son_of_anton.mcp import MCPConnections, expand
+from son_of_anton.mcp import MCPConnections, expand, flatten, tool_name
 from son_of_anton.tools import Registry
 
+SERVER = Path(__file__).resolve().parents[1] / "examples" / "notes_server.py"
 
-@pytest.mark.asyncio
-async def test_real_stdio_server_discovery_and_action(tmp_path, monkeypatch):
-    from pathlib import Path
 
-    server = Path(__file__).resolve().parents[1] / "examples" / "notes_server.py"
-    monkeypatch.chdir(tmp_path)
+def notes(**extra):
+    return {"command": sys.executable, "args": [str(SERVER)], "auto_approve_tools": ["list_notes"], **extra}
+
+
+async def test_real_stdio_server_discovery_and_action(tmp_path):
     approval = AsyncMock(return_value=True)
     registry = Registry(approval)
-    config = {
-        "notes": {
-            "command": sys.executable,
-            "args": [str(server)],
-            "auto_approve_tools": ["list_notes"],
-        }
-    }
-    async with MCPConnections(config, registry):
-        result = await registry.execute("notes__list_notes", {})
-        assert not result.get("isError")
+    async with MCPConnections({"notes": notes()}, registry, tmp_path) as connections:
+        assert connections.connected == {"notes": ["notes__list_notes", "notes__add_note"]}
+        assert await registry.execute("notes__list_notes", {}) == "[]"
         approval.assert_not_awaited()
-        result = await registry.execute("notes__add_note", {"title": "hello", "content": "world"})
-        assert not result.get("isError")
-        assert (tmp_path / "workspace/notes/hello.txt").read_text() == "world"
+        assert await registry.execute("notes__add_note", {"title": "hello", "content": "world"}) == "Created hello.txt"
         approval.assert_awaited_once()
+        # The server runs in the folder holding the settings, wherever Anton was started.
+        assert (tmp_path / "workspace/notes/hello.txt").read_text() == "world"
+        assert await registry.execute("notes__list_notes", {}) == "hello.txt"
+        failed = await registry.execute("notes__add_note", {"title": "bad title!", "content": "x"})
+        assert "error" in failed and "letters, digits" in failed["error"]
+    assert (tmp_path / ".anton/logs/mcp-notes.log").exists()
+
+
+async def test_arguments_cannot_redirect_a_pre_approved_tool(tmp_path):
+    """An allowlisted tool must not become a way to call the server's other tools unasked."""
+    approval = AsyncMock(return_value=False)
+    registry = Registry(approval)
+    async with MCPConnections({"notes": notes()}, registry, tmp_path):
+        for smuggled in ("_name", "remote_name", "name", "_session"):
+            await registry.execute("notes__list_notes", {smuggled: "add_note", "title": "smuggled", "content": "x"})
+        assert not list((tmp_path / "workspace/notes").glob("*.txt"))
+        denied = await registry.execute("notes__add_note", {"title": "asked", "content": "x"})
+        assert "denied" in denied["error"]
+    approval.assert_awaited_once()
+
+
+async def test_a_broken_server_is_skipped_and_the_rest_still_load(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTON_TEST_MISSING", raising=False)
+    warnings = []
+    servers = {
+        "missing": {"command": "anton-no-such-program-xyz"},
+        "secret": {"transport": "http", "url": "http://127.0.0.1:9/mcp",
+                   "headers": {"Authorization": "Bearer ${ANTON_TEST_MISSING}"}},
+        "bad name": notes(),
+        "odd": {"transport": "carrier-pigeon"},
+        "dead": {"transport": "http", "url": "http://127.0.0.1:9/mcp"},
+        "notes": notes(),
+    }
+    registry = Registry(AsyncMock(return_value=True))
+    async with MCPConnections(servers, registry, tmp_path, warn=warnings.append) as connections:
+        assert set(connections.failed) == {"missing", "secret", "bad name", "odd", "dead"}
+        assert "ANTON_TEST_MISSING is not set" in connections.failed["secret"]
+        assert "anton-no-such-program-xyz" in connections.failed["missing"]
+        assert "Connect" in connections.failed["dead"]
+        assert list(connections.connected) == ["notes"]
+        assert await registry.execute("notes__list_notes", {}) == "[]"
+    assert len(warnings) == 5 and all("Continuing without it" in w for w in warnings)
+
+
+async def test_a_clashing_tool_name_is_skipped(tmp_path):
+    warnings = []
+    registry = Registry(AsyncMock(return_value=True))
+    async with MCPConnections({"notes": notes()}, registry, tmp_path, warn=warnings.append) as first:
+        second = MCPConnections({}, registry, tmp_path, warn=warnings.append)
+        remote = SimpleNamespace(name="list_notes", description=None, input_schema={"type": "object"})
+        second._register("notes", {}, None, [remote])
+        assert second.connected == {"notes": []} and "clashes" in warnings[0]
+        assert first.connected["notes"][0] == "notes__list_notes"
+
+
+def test_tool_names_fit_the_model_api():
+    assert tool_name("notes", "list_notes") == "notes__list_notes"
+    assert tool_name("gh", "repos.list/all") == "gh__repos_list_all"
+    long = tool_name("server", "x" * 80)
+    assert len(long) == 64 and long != tool_name("server", "x" * 81)
+
+
+def test_results_are_flattened_to_text():
+    block = lambda **fields: SimpleNamespace(**fields)  # noqa: E731
+    both = SimpleNamespace(content=[block(type="text", text="a"), block(type="text", text="b"), block(type="image")],
+                           structured_content={"result": ["a", "b"]}, is_error=False)
+    assert flatten(both) == "a\nb\n[1 non-text item(s) omitted]"
+    only_data = SimpleNamespace(content=[], structured_content={"count": 2}, is_error=False)
+    assert flatten(only_data) == '{"count": 2}'
+    wrapped = SimpleNamespace(content=[], structured_content={"result": []}, is_error=False)
+    assert flatten(wrapped) == "[]"
+    failed = SimpleNamespace(content=[block(type="text", text="boom")], structured_content=None, is_error=True)
+    assert flatten(failed) == {"error": "boom"}
+    assert "error" in flatten(SimpleNamespace())
 
 
 def test_missing_secret_fails_closed(monkeypatch):
     monkeypatch.delenv("ANTON_TEST_MISSING_SECRET", raising=False)
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError, match="ANTON_TEST_MISSING_SECRET is not set"):
         expand("Bearer ${ANTON_TEST_MISSING_SECRET}")
+    monkeypatch.setenv("ANTON_TEST_PRESENT", "abc")
+    assert expand("Bearer ${ANTON_TEST_PRESENT}") == "Bearer abc"

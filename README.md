@@ -1,40 +1,120 @@
 # Son of Anton
 
-Your personal agent: give it a task, connect your sources, and let it work through the steps using an LLM, tools, and reusable skills.
+A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything.
 
-**Status:** working CLI foundation. Bring an Anthropic API key and your own MCP servers. No hosted service or preconnected accounts are included.
+It is a command-line program in about 1,000 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
 
 ## Start in five minutes
 
 Requires Python 3.11 or newer.
 
 ```sh
+git clone https://github.com/Chandramani/son-of-anton.git
+cd son-of-anton
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
-cp anton.example.toml anton.toml
-export ANTHROPIC_API_KEY='your-key'
-anton skills
-anton run "List my workspace files and summarize the notes"
-anton run "Prepare today's brief" --skill daily-brief --session daily
-anton chat --session personal
+
+mkdir ~/anton && cd ~/anton      # any folder you like
+anton init                       # writes anton.toml, .env and workspace/notes/sample.md
 ```
 
-Put your notes in `workspace/`. Set `model` in `anton.toml` to a model available in your Anthropic account. `/exit` ends a chat. Use a new `--session` name for a fresh conversation. Settings and workspace paths resolve relative to the configuration file; launch local MCP programs from the repository root as shown in the example.
+Put your key in `.env` (`ANTHROPIC_API_KEY=...`), then check the setup. `--live` makes one small call to the model:
 
-## What it does
+```sh
+anton doctor --live
+```
 
-- Runs a bounded LLM → tool → observation loop until the task finishes or reaches its step limit.
-- Discovers tools from multiple MCP servers over stdio or Streamable HTTP, with namespaced tool names.
-- Reads local files and creates or updates files inside a configured workspace.
-- Loads `SKILL.md` workflows, selects one with `--skill`, or lets the model read available skills on demand.
-- Remembers conversation history and tool results across CLI runs.
-- Validates tool arguments, enforces timeouts, and returns execution failures to the model.
-- Asks for approval before file writes and MCP calls, except tools explicitly allowlisted in configuration.
+It reports each part of the setup, in this form:
+
+```text
+ok   config     /Users/you/anton/anton.toml
+ok   key        found
+ok   workspace  /Users/you/anton/workspace (1 files)
+ok   skills     3 built in, 0 of your own
+ok   model      claude-sonnet-5-5 answered 'ready' in 1.4s
+```
+
+Now give it something to do:
+
+```sh
+anton run "What do I have coming up this week?"
+```
+
+While it works it prints each step, then what the run used, then the answer, in this form:
+
+```text
+  → search_files(query=Thursday)
+    ✓ 96 chars
+  → read_file(path=notes/sample.md)
+    ✓ 412 chars
+2 steps · 6,480 tokens in (4,112 from cache) · 180 out · $0.006
+You have a renewal call with Northwind on Thursday at 3pm...
+```
+
+The steps and the usage line go to stderr and the answer to stdout, so `anton run "..." > answer.md` saves only the answer. `--quiet` hides the steps.
+
+## Three things to use it for
+
+Put your own notes, documents and PDFs in `workspace/`. These three skills are built in.
+
+**A daily brief.** Reads your notes, finds what is due or scheduled, and saves `briefs/YYYY-MM-DD.md`.
+
+```sh
+anton run "Prepare today's brief" --skill daily-brief --session daily
+```
+
+**A weekly review.** Reads the last seven days of notes and briefs, sorts them into done, in progress, blocked and dropped, and proposes three priorities.
+
+```sh
+anton run "Review this week" --skill weekly-review --session weekly
+```
+
+**Questions over a folder of documents.** Searches first, reads the passages that match, and answers with the file and line each point came from. Works on text, Markdown and PDF.
+
+```sh
+anton run "What notice period do our vendor contracts require?" --skill research-folder
+```
+
+For a back-and-forth conversation, use `anton chat --session personal`. `/exit` ends it. A session remembers earlier turns; `--new` starts it afresh and keeps the old transcript.
+
+## Approvals
+
+Reading and searching the workspace never asks. Anything that changes something does: writing, appending to or editing a file, and every MCP tool you have not allowlisted.
+
+```text
+Anton wants to run write_file:
+  path: briefs/2026-11-30.md
+  content: # Monday 30 November ...
+Run it? [y]es / [a]lways this session / [N]o:
+```
+
+To allow a tool without being asked:
+
+| Where | How | Lasts |
+|---|---|---|
+| At the prompt | answer `a` | this run |
+| On the command line | `--approve write_file` (repeatable) | this run |
+| In `anton.toml` | `auto_approve_tools = ["write_file"]` | always |
+| Per MCP server | `auto_approve_tools = ["list_notes"]` in its block | always |
+
+`--yes` allows everything for one run. When there is no terminal to ask in, an action that needs approval is refused, and the run says which tool and how to allow it.
+
+### Run it on a schedule
+
+Because unattended runs refuse anything not allowlisted, name what the job may do. A cron line for a brief every weekday at 8:
+
+```cron
+0 8 * * 1-5 cd ~/anton && ~/son-of-anton/.venv/bin/anton run "Prepare today's brief" --skill daily-brief --session daily --approve write_file --quiet >> brief.log 2>&1
+```
+
+The exit status is 0 when the task finished, 2 when it hit the step limit, 3 when the model stopped early, and 1 on an error.
 
 ## Connect sources and actions through MCP
 
-Enable the `notes` block in `anton.toml` to try the included credential-free server:
+Each `[mcp_servers.<name>]` block in `anton.toml` adds one server. Its tools appear to the agent as `<name>__<tool>`.
+
+To try the credential-free example, run Anton from the cloned repository (where `examples/notes_server.py` is) and enable:
 
 ```toml
 [mcp_servers.notes]
@@ -44,70 +124,110 @@ args = ["examples/notes_server.py"]
 auto_approve_tools = ["list_notes"]
 ```
 
-Then run:
-
 ```sh
+anton doctor
 anton run "Create a note called priorities with three questions for planning my week"
 ```
 
-Anton discovers `notes__list_notes` and `notes__add_note`. The latter requires approval. Other services—GitHub, Slack, calendars, Drive, databases—can be connected using their MCP servers and the credentials those servers require. They are not built-in integrations.
+`notes__list_notes` runs without asking; `notes__add_note` asks first.
 
-Remote example:
+A server from npm, and a remote one:
 
 ```toml
+[mcp_servers.documents]
+transport = "stdio"
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/absolute/path/to/Documents"]
+
 [mcp_servers.company]
 transport = "http"
 url = "https://your-server.example/mcp"
 headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
-auto_approve_tools = []
 ```
 
-Export `MCP_ACCESS_TOKEN` before starting. Environment references fail if missing. Local server secrets go in the `env` table; only PATH, HOME, SYSTEMROOT and explicitly configured variables are passed to subprocesses. OAuth login flows and legacy SSE are not implemented.
+- **Secrets.** `${NAME}` is filled from `.env` or your shell, and a server whose variable is missing is not started. A local server receives only `PATH`, `HOME` and what its `env` table lists.
+- **Where servers run.** Local servers start in the folder that holds `anton.toml`, so relative paths in `args` resolve from there. Their log output goes to `.anton/logs/mcp-<name>.log`.
+- **Failures.** A server that cannot start or be reached is reported and skipped. The run continues with the rest, and the agent is told which sources are missing.
+- **Remote servers** use Streamable HTTP with fixed headers. OAuth sign-in flows are not implemented.
 
-Review MCP programs before enabling them: stdio servers execute as local programs with your operating system permissions. Approval governs calls made by Anton, not arbitrary behavior inside a server. Server read-only annotations do not grant permission. Only allowlist specific tools whose behavior you trust. Noninteractive execution denies actions requiring approval.
+Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
 
 ## Teach a skill
 
-Create `skills/<skill-name>/SKILL.md`:
+Create `skills/<skill-name>/SKILL.md` next to `anton.toml`:
 
 ```markdown
 ---
-name: weekly-review
-description: Review notes and prepare next week's priorities.
+name: meeting-prep
+description: Prepare for a meeting from past notes about the people and the account.
 ---
-1. Read the relevant notes using available tools.
-2. Summarize completed work, blockers, and open commitments.
-3. Propose three priorities and cite the source files.
-4. Save weekly-review.md after approval.
+1. Search the workspace for the company and the attendees' names.
+2. Summarise the last three interactions and anything promised and not delivered.
+3. Propose three questions to ask.
+4. Save prep/<company>.md with write_file.
 ```
 
 ```sh
-anton run "Review this week" --skill weekly-review
+anton skills
+anton run "Prep for Thursday's Northwind call" --skill meeting-prep
 ```
 
-Skills guide the model; actions still pass through the same tool validation and approval rules. Skill scripts and auxiliary files are not automatically executed or loaded. Install only skills you have reviewed. To add a native integration, register a `Tool` with a JSON Schema, an async handler, and an approval policy (see `tools.py`).
+A skill of your own with the same name as a built-in one replaces it. Skills guide the model; their actions pass through the same validation and approval as everything else. Scripts and other files in a skill folder are not run or loaded. To add a native tool, register a `Tool` with a JSON Schema, an async handler that takes the arguments as one dict, and an approval policy (see `tools.py`).
 
-## Architecture
+## How it works
 
 ```text
-CLI task + session + selected skill
+task + session history + selected skill
                  ↓
-         Anthropic Messages API
-                 ↓ tool calls
-       Schema validation → approval
-                 ↓
-     Workspace tools / MCP server tools
-                 ↓ tool results
-       Next LLM step → final response
+        Anthropic Messages API  ←──────────────┐
+                 ↓ tool calls                  │
+     schema validation → approval              │ tool results
+                 ↓                             │
+   workspace tools / MCP server tools ─────────┘
+                 ↓ no more tool calls
+            final answer
 ```
 
-`agent.py` owns orchestration, `tools.py` owns validation and local actions, `mcp.py` owns connections and discovery, `skills.py` loads workflows, and `cli.py` wires configuration and sessions. The provider currently uses Anthropic; the agent accepts an injected client with the Messages API interface for testing or adapters.
+| File | Owns |
+|---|---|
+| `agent.py` | The loop, the system prompt, stop handling, usage totals, history summarising |
+| `tools.py` | The tool registry, validation, approval, and the six workspace tools |
+| `mcp.py` | Connecting to servers, naming and registering their tools, flattening results |
+| `skills.py` | Loading built-in and user skills |
+| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `skills`, `run` and `chat` commands |
+
+Design points:
+
+- **Tool arguments stay one dict.** A handler receives the model's arguments as a single value, so nothing the model sends can change which tool runs. An allowlisted tool cannot be used to reach another tool on the same server.
+- **Progress is saved after every step.** An interrupted run keeps what it did. A history that ends on tool calls with no results is repaired on the next run by appending "interrupted" results, so the record stays append-only.
+- **Early stops are answers, not crashes.** A reply cut off at the output limit, a refusal or a full context each end the run with a plain explanation and a distinct exit status.
+- **The prompt prefix is cached.** The system prompt carries the date at day precision and the tools are sent in a fixed order, so each step reuses the cached prefix of the one before.
+- **Long sessions are summarised.** When a session's context passes `compact_at_tokens`, the history is replaced by a summary and the full transcript is kept beside it. `--compact` does it on demand.
+- **MCP results are sent as text.** The model reads a tool's text output, not the protocol envelope around it.
+
+## Settings
+
+`anton.toml`, with paths relative to the file:
+
+| Setting | Meaning |
+|---|---|
+| `model` | The model to use. The example uses `claude-sonnet-5-5`. |
+| `workspace` | The only folder the built-in file tools can read or change |
+| `skills_dir` | Your own skills |
+| `max_steps` | Model turns per task, 1 to 100 |
+| `max_tokens` | The longest single reply |
+| `auto_approve_tools` | Tools that run without asking |
+| `compact_at_tokens` | Summarise a session's history past this size |
+| `[pricing]` | Prices per million tokens, used only to print what a run cost |
+| `[mcp_servers.*]` | One block per MCP server |
 
 ## Privacy and limits
 
-Workspace text, selected skills, conversation history and tool results are sent to the configured LLM. Sessions are plaintext in `.anton/sessions/`, excluded from Git; delete a session file to forget it. Do not store secrets in workspace files. The workspace path check prevents traversal and symlink escapes for built-in tools, but is not an operating system sandbox or protection against concurrent filesystem modification. MCP servers have their own access controls. Prompt-injection resistance is best effort; approvals are the enforceable action gate. There is no unrestricted shell tool.
+Workspace text, the selected skill, the conversation history and tool results are sent to the model you configure. Sessions are plain text in `.anton/sessions/`, readable only by you and ignored by Git; delete a file to forget it. Keep secrets out of the workspace.
 
-The runtime has a configurable step limit (1–100), a 60-second tool timeout, bounded local file reads/writes, and truncated tool output. Conversation context is not automatically compacted; start a new session when history becomes too large. Session writes happen after a completed run; an interrupted run may have performed actions without saving its transcript. Do not run simultaneous writers against the same session. Durable scheduling, an HTTP API, a UI, multiple provider adapters, and resumable action journals are future extensions.
+The workspace check stops path traversal, symlink escapes and hidden files for the built-in tools. It is not an operating system sandbox. There is no shell tool. Files over 5 MB are not opened, one read returns at most 100 KB, and a tool result is cut at 24,000 characters. A tool call times out after 60 seconds. Run one writer per session at a time.
+
+Prompt-injection resistance is best effort: text in a document can try to steer the model. Approvals are the gate that holds, so allowlist only what you would let a stranger's document trigger.
 
 ## Development
 
@@ -117,8 +237,8 @@ ruff check .
 pytest -q
 ```
 
-Tests include the complete agent action cycle with a fake LLM, approval denial, workspace escape protection, skill parsing, step limits, and an actual stdio MCP server. They require no LLM credentials. Live LLM calls and third-party service integrations need separate credentials and are not exercised by the test suite.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising, the command line, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
 
-A GitHub Actions template is included in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml` and push using a GitHub login with workflow permissions.
+A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 
-Protocol references: [MCP Python SDK v1](https://github.com/modelcontextprotocol/python-sdk/tree/v1.x) and [Anthropic tool handling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls).
+References: [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [Anthropic tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview).

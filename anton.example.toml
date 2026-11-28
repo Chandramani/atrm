@@ -1,15 +1,40 @@
-# Copy to anton.toml. Export ANTHROPIC_API_KEY in your shell.
-model = "claude-sonnet-4-5"
-workspace = "workspace"
-skills_dir = "skills"
-max_steps = 20
+# Son of Anton settings. Paths are relative to this file.
+model = "claude-sonnet-5-5"        # any model your Anthropic account can use
+workspace = "workspace"            # the only folder the built-in file tools can touch
+skills_dir = "skills"              # your own skills; three are built in
+max_steps = 20                     # model turns per task, 1 to 100
+max_tokens = 16000                 # longest single reply
 
-# Local MCP servers are trusted programs: review them before enabling.
+# Actions that run without asking. Everything else that changes something asks first, and is
+# refused when there is no terminal to ask in (cron, pipes). Reading never asks.
+auto_approve_tools = []            # for example ["write_file", "append_file"]
+
+# Summarise the history when a session's context passes this many tokens.
+compact_at_tokens = 150000
+
+# Prices per million tokens, used only to print what a run cost. These are Claude Sonnet 5.5's;
+# change them with the model, or delete the block to hide the cost.
+[pricing]
+input = 2.0
+output = 10.0
+cache_read = 0.10
+
+# MCP servers add sources and actions. Local servers are programs that run with your
+# permissions: review one before enabling it.
 # [mcp_servers.notes]
 # transport = "stdio"
 # command = "python"
 # args = ["examples/notes_server.py"]
 # auto_approve_tools = ["list_notes"]
+
+# A server from npm, here the reference filesystem server pointed at one more folder.
+# Secrets a server needs go in `env`, as ${NAME} references to variables in .env or your shell.
+# [mcp_servers.documents]
+# transport = "stdio"
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "/absolute/path/to/Documents"]
+# env = {}
+# auto_approve_tools = []
 
 # [mcp_servers.remote]
 # transport = "http"
