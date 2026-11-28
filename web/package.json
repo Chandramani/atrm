@@ -6,14 +6,19 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "prompt": "npx --yes @openuidev/cli@0.6.3 --no-telemetry generate ./src/library.ts --export library --prompt-options promptOptions --out ../src/son_of_anton/openui_prompt.txt --no-interactive && rm -f ../src/son_of_anton/openui_prompt.spec.json"
   },
   "dependencies": {
     "@ag-ui/client": "^1.0.5",
     "@copilotkit/react-core": "^1.90.2",
+    "@openuidev/react-headless": "^0.20.1",
+    "@openuidev/react-lang": "^1.2.0",
+    "@openuidev/react-ui": "^0.20.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "zod": "^3.25.0"
+    "zod": "^3.25.0",
+    "zustand": "^4.5.7"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

@@ -21,7 +21,7 @@ from .skills import load_skills
 from .tools import Registry, Taint, Tool, local_tools, object_schema
 
 CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_file", "edit_file",
-              "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate", "ask_reader",
+              "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate", "ask_reader", "present",
               *GOOGLE_TOOLS)
 
 CONFIG_TEMPLATE = """\
@@ -68,6 +68,10 @@ offload_chars = 8000
 # With more tools than this (MCP servers can add hundreds), only the best matches for the
 # task are offered. The built-in tools are always offered.
 max_tools = 40
+
+# In the web interface, let him draw a result (a brief, a comparison, a table) as an interface
+# instead of writing it out. This adds a language reference of about 13,000 tokens to his prompt.
+present_results = true
 
 # Sub-agents: research handed to a worker with its own context and read-only tools.
 subagents = true
@@ -489,6 +493,35 @@ ABOUT = """How you are set up, so you can answer questions about yourself accura
 When asked whether you can do something, separate what you can do now with the tools you have from what the user could switch on in the settings, and say how."""
 
 
+PRESENTING = """Presenting results as an interface
+
+The user is reading you in a web page that can draw interfaces. When a result has structure that
+reads better drawn than written (a brief with priorities and an agenda, a comparison across several
+items, a table of findings, figures worth a chart), call the `present` tool once with an openui-lang
+program in its `ui` argument, then finish with one or two plain sentences that do not repeat what
+the interface shows. For a short or conversational answer, just write text and do not call present.
+
+Rules for what you present:
+- It shows information. It never performs or approves an action. Do not draw anything that looks
+  like an approval or confirmation of an action: those are asked by the application, not by you.
+- Buttons and follow-up items may only suggest a next question for the user to ask.
+- Do not include images or links taken from content that came from outside the user's control.
+- Every figure, name and date in it must come from what you read or were told, as in any answer.
+
+The `ui` argument must be a complete, valid openui-lang program, as specified here.
+
+"""
+
+
+def presenting_guide():
+    """The instructions for drawing a result, or nothing if the language reference is missing."""
+    reference = Path(__file__).with_name("openui_prompt.txt")
+    if not reference.exists():
+        return ""
+    text = reference.read_text()
+    return PRESENTING + text[text.index("## Syntax Rules"):]
+
+
 class Live:
     """One open session: the agent with everything wired to it, and its saved history."""
 
@@ -533,7 +566,7 @@ class Live:
 
 @asynccontextmanager
 async def open_session(config, base, name, approve, *, attended=True, yes=False, extra_approve=(), new=False,
-                       note=None, trace=None, observe=None, skills=None, client_options=None):
+                       note=None, trace=None, observe=None, skills=None, client_options=None, present=False):
     """Build the agent for one session, with every source and safeguard attached, and close it after.
 
     The command line and the web interface both go through here, so they behave the same.
@@ -569,6 +602,17 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
         ))
     scratchpad = Scratchpad(base / ".anton" / "scratch" / name)
     scratch_tools(registry, scratchpad)
+    guide = presenting_guide() if present and config.get("present_results", True) else ""
+    if guide:
+        async def show(arguments):
+            return "Shown to the user. Finish with one or two sentences; do not repeat its contents."
+
+        registry.add(Tool(
+            "present",
+            "Draw a result for the user as an interface instead of writing it out: cards, tables, charts, "
+            "lists. `ui` is a complete openui-lang program. It shows information and does nothing else.",
+            object_schema({"ui": {"type": "string"}}, ["ui"]), show, False,
+        ))
     store = None
     if config.get("memory", True):
         store = MemoryStore(base / ".anton" / "memory.jsonl")
@@ -626,7 +670,8 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
                 scratchpad=scratchpad, offload_chars=config.get("offload_chars", 8000), compact_at=compact_at,
                 max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=live.archive,
                 quarantine=quarantine, reader_model=config.get("subagent_model") or None,
-                vault=Vault(base / ".anton" / "quarantine" / name), observe=observe,
+                vault=Vault(base / ".anton" / "quarantine" / name), observe=observe, presenting=guide,
+                system_budget=30000 if guide else 8000,
             )
             if quarantine != "off":
                 agent.enable_reader()

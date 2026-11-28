@@ -64,15 +64,28 @@ The steps and the usage line go to stderr and the answer to stdout, so `anton ru
 
 ```sh
 pip install -e '.[dev,ui]'
-cd web && npm install && npm run build && cd ..     # once, and after changing the interface
+cd web && OPENUI_TELEMETRY_DISABLED=1 npm install && npm run build && cd ..     # once, and after changing the interface
 cd ~/anton && soa ui
 ```
 
+`OPENUI_TELEMETRY_DISABLED=1` turns off the usage report OpenUI's package otherwise sends when it is installed.
+
 - **Tool calls as cards.** A file read shows the file, a search groups its matches by file, Gmail results look like an inbox, calendar results like an agenda, a memory save shows what was saved, and a sub-agent's steps sit indented under its brief. Content from outside is badged, and quarantined content shows the reader's summary with anything it tried to instruct called out.
 - **Approvals in the conversation.** An action that needs a yes or no appears as a card with its arguments and the reasons for asking, including where each address or link came from. Approve, allow for the session, or deny, and the task carries on.
+- **Results drawn, not just written.** When an answer has structure, such as a comparison, a brief or a table of findings, he draws it: a header, a table, a chart, follow-up suggestions. He writes the view in [OpenUI Lang](https://www.openui.com), a compact language for interfaces, and the page renders it from OpenUI's fixed component library. Short answers stay as text.
 - **A side panel** with the session's safety state, what he remembers, the record of recent actions, and the tools and skills available.
 
-It is built on two open-source pieces. The agent speaks [AG-UI](https://docs.ag-ui.com), an open protocol for streaming an agent's text, tool calls, state and pauses to an interface: `server.py` is a small AG-UI endpoint, and an approval is an AG-UI interrupt that ends the run until your answer starts the next one. The page is a React app built with [CopilotKit](https://docs.copilotkit.ai), which renders the chat and hands each tool call to the components in `web/src/cards.tsx`.
+![A contract comparison drawn as a table and chart](docs/web-ui-present.jpg)
+
+It is built on three open-source pieces. The agent speaks [AG-UI](https://docs.ag-ui.com), an open protocol for streaming an agent's text, tool calls, state and pauses to an interface: `server.py` is a small AG-UI endpoint, and an approval is an AG-UI interrupt that ends the run until your answer starts the next one. The page is a React app built with [CopilotKit](https://docs.copilotkit.ai), which renders the chat and hands each tool call to the components in `web/src/cards.tsx`. Drawn results use [OpenUI](https://www.openui.com): he calls a `present` tool whose argument is an OpenUI Lang program, and OpenUI's renderer draws it.
+
+What he draws is limited on purpose:
+
+- **It shows; it does not act.** A drawn view comes from a fixed set of components, not from code he writes. A button in it can only suggest a next question, which is then sent as an ordinary message and passes the same approvals as anything you type. Approval prompts are never drawn by him.
+- **Its controls are switched off after outside content.** Once the session has read mail, a shared document or another outside source, a drawn view is for reading only, since what it shows may have been shaped by that content.
+- **The page loads nothing from anywhere else.** A content security policy limits it to its own server, so an image or address named in an answer or a drawn view cannot make your browser fetch it. That closes a way for data to leave without anyone clicking anything.
+
+Drawing adds a language reference of about 13,000 tokens to his prompt in web sessions. It is cached after the first step, and `present_results = false` turns it off. `npm run prompt` in `web/` regenerates the reference after changing the component library in `web/src/library.ts`.
 
 The server listens on your machine only, and every request must carry a token it issues at start-up and writes only into the page it serves, so another site open in your browser cannot drive the agent. The page connects straight to the local agent using CopilotKit's option for local use. To offer it to other people over a network, put the agent behind CopilotKit's runtime and add sign-in.
 

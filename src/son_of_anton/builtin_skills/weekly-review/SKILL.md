@@ -1,7 +1,7 @@
 ---
 name: weekly-review
 description: Review the past week's notes and briefs and propose next week's priorities.
-tools: [list_files, read_file, search_files, read_scratch, save_note, ask_reader, recall, write_file, "calendar_*"]
+tools: [list_files, read_file, search_files, read_scratch, save_note, ask_reader, present, recall, write_file, "calendar_*"]
 ---
 1. Use today's date to work out the last seven days. List the workspace recursively and pick
    the notes and briefs written or changed in that period, plus anything the user names.

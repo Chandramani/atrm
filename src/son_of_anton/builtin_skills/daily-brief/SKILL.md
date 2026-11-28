@@ -1,7 +1,7 @@
 ---
 name: daily-brief
 description: Build today's brief from the notes in the workspace and any connected sources.
-tools: [list_files, read_file, search_files, read_scratch, save_note, ask_reader, recall, write_file, "gmail_*", "calendar_*", "drive_*"]
+tools: [list_files, read_file, search_files, read_scratch, save_note, ask_reader, present, recall, write_file, "gmail_*", "calendar_*", "drive_*"]
 ---
 1. Use today's date from your instructions. List the workspace recursively, then search for
    dates, deadlines and names that matter today before reading whole files.

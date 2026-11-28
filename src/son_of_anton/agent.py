@@ -197,7 +197,7 @@ class Agent:
                  context="", on_event=None, today=None, memory=(), memory_budget=1500,
                  system_budget=8000, scratchpad=None, offload_chars=8000, compact_at=0,
                  max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM,
-                 quarantine="off", reader_model=None, vault=None, observe=None):
+                 quarantine="off", reader_model=None, vault=None, observe=None, presenting=""):
         self.client, self.model, self.registry = client, model, registry
         self.skills, self.max_steps, self.max_tokens = skills, max_steps, max_tokens
         self.context = context
@@ -215,6 +215,7 @@ class Agent:
         # Receives a dict for each thing that happens (text, a tool starting or ending, a sub-agent
         # starting or ending), with the ids a user interface needs to tie them together.
         self.observe = observe or (lambda event: None)
+        self.presenting = presenting  # how to draw a result as an interface, where one can be shown
         self.task = ""
         self.report = []  # what went into the last system prompt, section by section
         self.offered = []  # the tools offered on the last run
@@ -241,6 +242,7 @@ class Agent:
         if self.skills:
             builder.add("Skills", "Available skills (read one with read_skill before following it): "
                         + json.dumps({k: v["description"] for k, v in self.skills.items()}), 4)
+        builder.add("Presenting results", self.presenting, 0, required=True)
         if skill:
             builder.add("Selected skill", "Selected skill guidance:\n" + self.skills[skill]["instructions"],
                         0, required=True)

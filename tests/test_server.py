@@ -190,3 +190,36 @@ async def test_errors_are_reported_in_the_stream(project, monkeypatch):  # noqa:
         assert kinds(await run(client, "t2")) == ["RUN_STARTED", "RUN_ERROR"]                    # no message at all
         unknown = await run(client, "t3", "hi", skill="nope")
         assert unknown[-1]["message"] == "Unknown skill: nope."
+
+
+async def test_web_sessions_can_draw_results_and_the_page_loads_nothing_from_outside(project, monkeypatch):  # noqa: F811
+    program = 'root = Card([header, body])\nheader = CardHeader("Contracts", "Four vendors")\nbody = TextContent("Acme: 45 days")'
+    model = fake_client(response([call("present", {"ui": program}, "p1")], "tool_use"), response([text("Acme has the shortest notice.")]),
+                        response([text("ok")]))
+    app = app_for(project, monkeypatch, model)
+    async with http(app) as client:
+        events = await run(client, "t", "Compare the contracts")
+        sent = model.messages.create.await_args_list[0].kwargs
+        assert "present" in {tool["name"] for tool in sent["tools"]}
+        assert "Presenting results as an interface" in sent["system"] and "## Syntax Rules" in sent["system"]
+        assert "It never performs or approves an action" in sent["system"]
+        assert "Your ENTIRE response must be valid openui-lang" not in sent["system"]      # only the tool's argument is
+        args = next(e for e in events if e["type"] == "TOOL_CALL_ARGS")
+        assert json.loads(args["delta"])["ui"] == program
+        assert next(e for e in events if e["type"] == "TOOL_CALL_RESULT")["content"].startswith("Shown to the user.")
+        assert kinds(events)[-1] == "RUN_FINISHED" and events[-1]["outcome"] == {"type": "success"}
+
+        page = await client.get("/")
+        if page.status_code == 200:                                                      # the interface has been built
+            policy = page.headers["content-security-policy"]
+            assert "default-src 'self'" in policy and "img-src 'self' data: blob:" in policy and "connect-src 'self'" in policy
+            assert page.headers["referrer-policy"] == "no-referrer"
+
+    (project / "anton.toml").write_text('model = "m"\npresent_results = false\n')
+    plain = fake_client(response([text("ok")]))
+    monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(plain))
+    config, base = cli.load_config(project / "anton.toml")
+    async with http(create_app(config, base, token=TOKEN)) as client:
+        await run(client, "t2", "hi")
+        sent = plain.messages.create.await_args.kwargs
+        assert "present" not in {tool["name"] for tool in sent["tools"]} and "openui-lang" not in sent["system"]

@@ -42,6 +42,10 @@ offload_chars = 8000
 # task are offered. The built-in tools are always offered.
 max_tools = 40
 
+# In the web interface, let him draw a result (a brief, a comparison, a table) as an interface
+# instead of writing it out. This adds a language reference of about 13,000 tokens to his prompt.
+present_results = true
+
 # Sub-agents: research handed to a worker with its own context and read-only tools.
 subagents = true
 subagent_model = ""                # empty means the same model; a smaller one is cheaper

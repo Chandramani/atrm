@@ -56,6 +56,11 @@ from . import cli
 from .safety import ActionLog
 
 WEB = Path(__file__).parent / "web"
+# The page may load nothing from anywhere but this server. An answer or a drawn interface that
+# names an outside image or address cannot make the browser fetch it, which would otherwise be a
+# way to carry data out without anyone clicking anything.
+CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+       "connect-src 'self'; font-src 'self' data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
 APPROVAL_SCHEMA = {"type": "object", "required": ["approved"],
                    "properties": {"approved": {"type": "boolean"}, "always": {"type": "boolean"}}}
 
@@ -239,7 +244,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
     threads = {}
 
     def default_factory(name, approve, observe):
-        return cli.open_session(config, base, name, approve, attended=True, observe=observe)
+        return cli.open_session(config, base, name, approve, attended=True, observe=observe, present=True)
 
     live_factory = live_factory or default_factory
 
@@ -331,7 +336,9 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             return HTMLResponse("<h1>Son of Anton</h1><p>The web interface has not been built. "
                                 "Run <code>npm install &amp;&amp; npm run build</code> in the <code>web</code> folder.</p>",
                                 status_code=503)
-        return HTMLResponse(index.read_text().replace("__SOA_TOKEN__", token), headers={"cache-control": "no-store"})
+        return HTMLResponse(index.read_text().replace("__SOA_TOKEN__", token),
+                            headers={"cache-control": "no-store", "content-security-policy": CSP,
+                                     "referrer-policy": "no-referrer", "x-content-type-options": "nosniff"})
 
     async def asset(request):
         target = (WEB / "assets" / request.path_params["path"]).resolve()

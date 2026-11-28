@@ -1,8 +1,10 @@
 // The cards Son of Anton's tool calls are drawn as. Each takes the tool's arguments and its
 // result and shows them as the thing they are: a file, a search, an inbox, a day's agenda.
 
+import { Renderer } from "@openuidev/react-lang";
 import React, { useState } from "react";
 
+import { library } from "./library";
 import { firstLines, parseResult, type Parsed, shorten } from "./parse";
 
 type Status = "inProgress" | "executing" | "complete";
@@ -10,6 +12,13 @@ export type ToolProps = { name: string; parameters: any; status: Status; result:
 
 // What the server says about each tool call, by id: whether a sub-agent made it, and so on.
 export const ToolNotes = React.createContext<Record<string, { subagent?: number | null; note?: string }>>({});
+
+// What a drawn interface needs from the page: whether the session has read outside content, and
+// how to send a follow-up question on the user's behalf.
+export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void }>({
+  outside: null,
+  ask: () => {},
+});
 
 const LABELS: Record<string, string> = {
   list_files: "Listed files",
@@ -274,6 +283,45 @@ function Reader({ name, parameters, status, result }: ToolProps) {
   );
 }
 
+// An interface the model wrote in OpenUI Lang, drawn from a fixed set of components. It can show
+// things and suggest a next question. It cannot act: a control that asks him to do something only
+// sends a message, which then goes through the same approvals as anything typed.
+function Present({ parameters, status }: ToolProps) {
+  const { outside, ask } = React.useContext(Session);
+  const [notice, setNotice] = useState("");
+  const [broken, setBroken] = useState(false);
+  const program: string = parameters?.ui ?? "";
+
+  const onAction = (event: any) => {
+    if (outside) {
+      // After outside content, what is drawn may have been shaped by it. Its controls do nothing.
+      setNotice("Controls in this view are switched off, because this session has read content from outside.");
+      return;
+    }
+    if (event?.type === "continue_conversation" && event.humanFriendlyMessage) {
+      ask(String(event.humanFriendlyMessage).slice(0, 500));
+    } else if (event?.type === "open_url" && event.params?.url) {
+      const url = String(event.params.url);
+      if (/^https?:\/\//i.test(url) && window.confirm(`Open this address in a new tab?\n\n${url}`)) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    }
+  };
+
+  return (
+    <div className="soa-present">
+      {broken ? (
+        <pre className="soa-pre">{program}</pre>
+      ) : (
+        <Renderer response={program} library={library} isStreaming={status !== "complete"} onAction={onAction}
+                  onError={(errors: any[]) => { if (status === "complete" && errors?.length && !program.includes("root")) setBroken(true); }} />
+      )}
+      {outside ? <div className="soa-present-note">Drawn after reading outside content. It is for reading only.</div> : null}
+      {notice ? <div className="soa-alert">{notice}</div> : null}
+    </div>
+  );
+}
+
 export function Generic({ name, parameters, status, result }: ToolProps) {
   const parsed = parseResult(result);
   const args = parameters && Object.keys(parameters).length ? Object.entries(parameters).map(([k, v]) => `${k}=${shorten(v, 40)}`).join(", ") : "";
@@ -290,7 +338,7 @@ const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
   search_files: Search, list_files: Files,
   gmail_search: Mail, gmail_read: Mail, gmail_thread: Mail,
   calendar_events: Agenda, drive_search: DriveFiles,
-  delegate: Delegate, remember: Memory, recall: Memory, ask_reader: Reader,
+  delegate: Delegate, remember: Memory, recall: Memory, ask_reader: Reader, present: Present,
 };
 
 export function ToolCard(props: ToolProps) {

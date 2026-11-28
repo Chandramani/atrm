@@ -4,12 +4,13 @@ import {
   CopilotKit,
   useAgent,
   useConfigureSuggestions,
+  useCopilotKit,
   useDefaultRenderTool,
   useInterrupt,
 } from "@copilotkit/react-core/v2";
 import { useEffect, useState } from "react";
 
-import { Approval, ToolCard, ToolNotes } from "./cards";
+import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 
 const AGENT = "son-of-anton";
 const SERVER = import.meta.env.DEV ? (import.meta.env.VITE_SOA_URL ?? "http://127.0.0.1:8765") : "";
@@ -58,7 +59,13 @@ function Workspace() {
   });
 
   const { agent: live } = useAgent({ agentId: AGENT });
+  const { copilotkit } = useCopilotKit();
   const state = (live.state ?? {}) as any;
+  // A follow-up chosen in a drawn interface is sent as an ordinary message from the user.
+  const ask = (text: string) => {
+    live.addMessage({ id: crypto.randomUUID(), role: "user", content: text });
+    void copilotkit.runAgent({ agent: live });
+  };
   const [info, setInfo] = useState<Info>({});
   const [panel, setPanel] = useState(true);
   const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length]);
@@ -76,6 +83,7 @@ function Workspace() {
   const usage = state.usage ?? {};
   return (
     <ToolNotes.Provider value={state.tools ?? {}}>
+    <Session.Provider value={{ outside: state.outside_content ?? null, ask }}>
     <div className="soa-app">
       <header className="soa-header">
         <div className="soa-brand">Son of Anton</div>
@@ -104,6 +112,7 @@ function Workspace() {
         {panel ? <Panel info={info} session={state.session} /> : null}
       </div>
     </div>
+    </Session.Provider>
     </ToolNotes.Provider>
   );
 }
