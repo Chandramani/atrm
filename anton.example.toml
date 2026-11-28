@@ -9,6 +9,12 @@ max_tokens = 16000                 # longest single reply
 # refused when there is no terminal to ask in (cron, pipes). Reading never asks.
 auto_approve_tools = []            # for example ["write_file", "append_file"]
 
+# Mail, shared documents and other outside content can carry text written to steer an AI.
+# Once a session has read any, the tools allowlisted above ask again, and are refused when
+# nobody is there to ask. Tools listed here keep running unasked even then: list only what
+# you would let a stranger's email trigger.
+allow_after_untrusted = []
+
 # Summarise the history when a session's context passes this many tokens. The latest
 # exchanges are kept word for word, and so are notes saved with save_note.
 compact_at_tokens = 150000
@@ -53,7 +59,9 @@ cache_read = 0.10
 # transport = "stdio"
 # command = "python"
 # args = ["examples/notes_server.py"]
-# auto_approve_tools = ["list_notes"]
+# read_only_tools = ["list_notes"]   # tools that only read: never ask, and sub-agents may use them
+# auto_approve_tools = []            # tools that act: run unasked until outside content is read
+# trusted = true                     # this server's results are your own data, not outside content
 
 # A server from npm, here the reference filesystem server pointed at one more folder.
 # Secrets a server needs go in `env`, as ${NAME} references to variables in .env or your shell.

@@ -17,7 +17,7 @@ from .google import TOOL_NAMES as GOOGLE_TOOLS
 from .mcp import MCPConnections, expand
 from .memory import KINDS, MemoryStore, memory_tools
 from .skills import load_skills
-from .tools import Registry, Tool, local_tools, object_schema
+from .tools import Registry, Taint, Tool, local_tools, object_schema
 
 CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_file", "edit_file",
               "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate", *GOOGLE_TOOLS)
@@ -33,6 +33,12 @@ max_tokens = 16000                 # longest single reply
 # Actions that run without asking. Everything else that changes something asks first, and is
 # refused when there is no terminal to ask in (cron, pipes). Reading never asks.
 auto_approve_tools = []            # for example ["write_file", "append_file"]
+
+# Mail, shared documents and other outside content can carry text written to steer an AI.
+# Once a session has read any, the tools allowlisted above ask again, and are refused when
+# nobody is there to ask. Tools listed here keep running unasked even then: list only what
+# you would let a stranger's email trigger.
+allow_after_untrusted = []
 
 # Summarise the history when a session's context passes this many tokens. The latest
 # exchanges are kept word for word, and so are notes saved with save_note.
@@ -78,7 +84,9 @@ cache_read = 0.10
 # transport = "stdio"
 # command = "python"
 # args = ["examples/notes_server.py"]
-# auto_approve_tools = ["list_notes"]
+# read_only_tools = ["list_notes"]   # tools that only read: never ask, and sub-agents may use them
+# auto_approve_tools = []            # tools that act: run unasked until outside content is read
+# trusted = true                     # this server's results are your own data, not outside content
 
 # A server from npm, here the reference filesystem server pointed at one more folder.
 # Secrets a server needs go in `env`, as ${NAME} references to variables in .env or your shell.
@@ -148,10 +156,18 @@ def load_session(path):
     return data.get("messages", []), data.get("context_tokens", 0)
 
 
-def save_session(path, messages, context_tokens=0):
+def session_taint(path):
+    """The outside source a saved session had read, if any. Its history still holds that content."""
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text())
+    return data.get("tainted") if isinstance(data, dict) else None
+
+
+def save_session(path, messages, context_tokens=0, tainted=None):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"version": 2, "context_tokens": context_tokens,
+    temporary.write_text(json.dumps({"version": 2, "context_tokens": context_tokens, "tainted": tainted,
                                      "messages": messages}, indent=1))
     temporary.chmod(0o600)
     temporary.replace(path)
@@ -234,12 +250,14 @@ def need_key(base):
 
 
 def make_approver(yes):
-    async def approve(name, arguments):
+    async def approve(name, arguments, reason=""):
         if yes:
             return True
         if not sys.stdin.isatty():
             return False
         print(f"\nAnton wants to run {name}:")
+        if reason:
+            print(f"  ! {reason}")
         for key, value in arguments.items():
             text = value if isinstance(value, str) else json.dumps(value, indent=2)
             if len(text) > 1500:
@@ -371,7 +389,7 @@ async def doctor(args):
                 report(f"mcp {name}", False, f"not connected: {connections.failed[name]}")
             else:
                 tools = connections.connected[name]
-                free = sum(not registry.tools[t].requires_approval for t in tools)
+                free = sum(not registry.tools[t].requires_approval or t in registry.auto_approve for t in tools)
                 report(f"mcp {name}", True, f"{len(tools)} tools, {free} run without asking")
     if args.live and has_key:
         started = time.monotonic()
@@ -470,7 +488,10 @@ async def run(args):
         need_key(base)
 
     allowed = set(config.get("auto_approve_tools", [])) | set(getattr(args, "approve", None) or [])
-    registry = Registry(make_approver(getattr(args, "yes", False)), auto_approve=allowed)
+    registry = Registry(make_approver(getattr(args, "yes", False)), auto_approve=allowed,
+                        taint=Taint(base / ".anton" / "taint.json"),
+                        allow_after_untrusted=config.get("allow_after_untrusted", []))
+    taint = registry.taint
     local_tools(registry, base / config.get("workspace", "workspace"))
     if skills:
         async def read_skill(arguments):
@@ -511,6 +532,7 @@ async def run(args):
     if getattr(args, "new", False) and state.exists():
         state.replace(state.with_name(f"{args.session}.{datetime.now():%Y%m%d-%H%M%S}.json"))
     messages, context_tokens = load_session(state)
+    taint.source = session_taint(state)  # a resumed session that read outside content still holds it
     pricing, status = config.get("pricing"), "done"
     quiet = getattr(args, "quiet", False)
     note = (lambda text: None) if quiet else (lambda text: print(text, file=sys.stderr))
@@ -519,7 +541,7 @@ async def run(args):
     def archive(history):
         """Keep the full transcript beside the session before it is summarised."""
         name = state.with_name(f"{args.session}.{datetime.now():%Y%m%d-%H%M%S}.json")
-        save_session(name, history)
+        save_session(name, history, tainted=taint.source)
         note(f"History summarised to save space. The full transcript is in {name.name}.")
 
     async with (
@@ -554,10 +576,10 @@ async def run(args):
                 archive(messages)
                 messages = await compact(client, config["model"], messages, scratchpad.notes(), usage=spent)
                 context_tokens = 0
-                save_session(state, messages)
+                save_session(state, messages, tainted=taint.source)
 
             def checkpoint(history, usage):
-                save_session(state, history, usage.context_tokens)
+                save_session(state, history, usage.context_tokens, taint.source)
 
             try:
                 result = await agent.run(task, messages, args.skill, on_step=checkpoint)
@@ -566,17 +588,23 @@ async def run(args):
                                 f"in session {args.session!r}.") from None
             result.usage.absorb(spent)
             messages, context_tokens, status = result.messages, result.usage.context_tokens, result.status
-            save_session(state, messages, context_tokens)
+            save_session(state, messages, context_tokens, taint.source)
             if store and config.get("record_episodes", True):
                 # A one-line record of the run, so a later session can recall that it happened.
+                # After outside content was read, the answer is left out: it may echo that content,
+                # and memory must not become a way for it to reach future sessions.
+                outcome = ("Result not recorded: outside content was read." if taint.active
+                           else f"Result: {brief(result.answer, 240)}")
                 store.remember("episode", f"{datetime.now():%Y-%m-%d} [{args.session}] Asked: {brief(task, 160)} "
-                                          f"Result: {brief(result.answer, 240)}", source=args.session)
+                                          f"{outcome}", source=args.session)
             note(usage_line(result, pricing))
             print(result.answer if args.command == "run" else f"\nAnton> {result.answer}\n")
             if registry.denied and not sys.stdin.isatty() and not args.yes:
                 note("Refused because there is no terminal to ask in: "
                      + ", ".join(sorted(set(registry.denied)))
-                     + ". Allow with --approve NAME, or auto_approve_tools in anton.toml.")
+                     + ". Allow with --approve NAME, or auto_approve_tools in anton.toml."
+                     + (f" Outside content was read this session ({taint.source}), so allowlisted actions "
+                        "also need confirmation unless named in allow_after_untrusted." if taint.active else ""))
             if args.command == "run":
                 break
     if google:

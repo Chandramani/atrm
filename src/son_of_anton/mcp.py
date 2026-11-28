@@ -115,6 +115,8 @@ class MCPConnections:
 
     def _register(self, name, config, session, tools):
         allowed = set(config.get("auto_approve_tools", []))
+        read_only = set(config.get("read_only_tools", []))  # the user vouches these only read
+        outside = not config.get("trusted", False)  # results come from outside unless declared trusted
         registered = []
         for remote in tools:
             local = tool_name(name, remote.name)
@@ -135,8 +137,12 @@ class MCPConnections:
                 remote.description or remote.name,
                 remote.input_schema,
                 handler(),
-                remote.name not in allowed,
+                remote.name not in read_only,
+                outside,
             ))
+            if remote.name in allowed:
+                # Allowlisted, not read-only: runs unasked until the session reads outside content.
+                self.registry.auto_approve.add(local)
             registered.append(local)
         self.connected[name] = registered
 

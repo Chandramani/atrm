@@ -12,7 +12,7 @@ SERVER = Path(__file__).resolve().parents[1] / "examples" / "notes_server.py"
 
 
 def notes(**extra):
-    return {"command": sys.executable, "args": [str(SERVER)], "auto_approve_tools": ["list_notes"], **extra}
+    return {"command": sys.executable, "args": [str(SERVER)], "read_only_tools": ["list_notes"], **extra}
 
 
 async def test_real_stdio_server_discovery_and_action(tmp_path):
@@ -106,3 +106,30 @@ def test_missing_secret_fails_closed(monkeypatch):
         expand("Bearer ${ANTON_TEST_MISSING_SECRET}")
     monkeypatch.setenv("ANTON_TEST_PRESENT", "abc")
     assert expand("Bearer ${ANTON_TEST_PRESENT}") == "Bearer abc"
+
+
+async def test_mcp_results_are_outside_content_unless_the_server_is_trusted(tmp_path):
+    for trusted, expected in ((False, "notes__list_notes"), (True, None)):
+        registry = Registry(AsyncMock(return_value=True))
+        async with MCPConnections({"notes": notes(trusted=trusted)}, registry, tmp_path):
+            assert registry.tools["notes__list_notes"].untrusted is not trusted
+            await registry.execute("notes__list_notes", {})
+            assert registry.taint.source == expected
+
+
+async def test_an_allowlisted_mcp_action_asks_again_once_outside_content_is_read(tmp_path):
+    approval = AsyncMock(return_value=False)
+    registry = Registry(approval)
+    config = {"notes": {"command": sys.executable, "args": [str(SERVER)], "read_only_tools": ["list_notes"],
+                        "auto_approve_tools": ["add_note"]}}
+    async with MCPConnections(config, registry, tmp_path):
+        assert registry.tools["notes__add_note"].requires_approval and "notes__add_note" in registry.auto_approve
+        assert not registry.tools["notes__list_notes"].requires_approval
+        assert await registry.execute("notes__add_note", {"title": "first", "content": "x"}) == "Created first.txt"
+        approval.assert_not_awaited()                              # allowlisted, and nothing from outside read yet
+        assert registry.taint.source == "notes__add_note"          # its reply is outside content too
+        refused = await registry.execute("notes__add_note", {"title": "second", "content": "x"})
+        assert "outside content was read this session" in refused["error"]
+        assert not (tmp_path / "workspace/notes/second.txt").exists()
+        assert "needs your confirmation even though it is allowlisted" in approval.await_args.args[2]
+        assert await registry.execute("notes__list_notes", {}) == "first.txt"      # reading never asks

@@ -12,26 +12,76 @@ READ_CHARS = 40_000  # the most text one read returns, about 10,000 tokens
 MAX_FILE_BYTES = 5_000_000  # larger files are not opened at all
 
 
+class Taint:
+    """Whether this session has read content from outside the user's control.
+
+    Outside content (mail, shared documents, MCP results) can carry text written to steer the
+    agent. Once any has been read, the session is tainted: actions the user allowlisted ask
+    again. Taint follows the content: a file written during a tainted session is recorded, and
+    reading it later taints that session too.
+    """
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.source = None  # the first outside source read this session, or None
+        self.touches = 0  # goes up each time a result carrying outside content is returned
+        self.marked = set()
+        if self.path and self.path.exists():
+            self.marked = set(json.loads(self.path.read_text()).get("marked", []))
+
+    @property
+    def active(self):
+        return self.source is not None
+
+    def touch(self, source):
+        """Record that a result carrying outside content was just returned."""
+        self.source = self.source or source
+        self.touches += 1
+
+    def mark(self, key):
+        """Remember that a file or scratchpad entry holds content from a tainted session."""
+        if key not in self.marked:
+            self.marked.add(key)
+            self._save()
+
+    def clear(self, key):
+        if key in self.marked:
+            self.marked.discard(key)
+            self._save()
+
+    def _save(self):
+        if self.path:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.path.write_text(json.dumps({"marked": sorted(self.marked)}, indent=1))
+
+
 @dataclass
 class Tool:
-    """A tool the model can call. The handler receives the arguments as one dict."""
+    """A tool the model can call. The handler receives the arguments as one dict.
+
+    `untrusted` marks a tool whose results come from outside the user's control.
+    """
 
     name: str
     description: str
     schema: dict
     handler: Callable[[dict], Awaitable]
     requires_approval: bool = True
+    untrusted: bool = False
 
     def definition(self):
         return {"name": self.name, "description": self.description, "input_schema": self.schema}
 
 
 class Registry:
-    def __init__(self, approve, timeout=60, auto_approve=()):
+    def __init__(self, approve, timeout=60, auto_approve=(), taint=None, allow_after_untrusted=()):
         self.tools = {}
         self.approve = approve
         self.timeout = timeout
         self.auto_approve = set(auto_approve)
+        self.taint = taint or Taint()
+        self.allow_after_untrusted = set(allow_after_untrusted)
+        self.confirmed = set()  # tools the user said "always" to after the session was tainted
         self.denied = []
 
     def add(self, tool):
@@ -45,17 +95,34 @@ class Registry:
             if tool is None:
                 return {"error": f"Unknown tool: {name}"}
             validate(arguments, tool.schema)
-            if tool.requires_approval and name not in self.auto_approve:
-                answer = await self.approve(name, arguments)
-                if answer == "always":
-                    self.auto_approve.add(name)
-                elif not answer:
-                    self.denied.append(name)
-                    return {"error": "Action denied by user. Do not retry it another way."}
+            if tool.requires_approval:
+                allowed, reason = name in self.auto_approve, ""
+                if (allowed and self.taint.active and name not in self.allow_after_untrusted
+                        and name not in self.confirmed):
+                    # The allowlist was granted for the user's own requests. After outside
+                    # content has been read, what the agent wants may not be the user's wish.
+                    allowed = False
+                    reason = (f"This session has read content from outside ({self.taint.source}), so "
+                              f"{name} needs your confirmation even though it is allowlisted.")
+                if not allowed:
+                    answer = await (self.approve(name, arguments, reason) if reason
+                                    else self.approve(name, arguments))
+                    if answer == "always":
+                        (self.confirmed if self.taint.active else self.auto_approve).add(name)
+                    elif not answer:
+                        self.denied.append(name)
+                        if reason:
+                            return {"error": "Not run: outside content was read this session, so this "
+                                             "action needs the user's confirmation and none was given. "
+                                             "Do not retry it another way."}
+                        return {"error": "Action denied by user. Do not retry it another way."}
             async with asyncio.timeout(self.timeout):
                 # The arguments stay one dict: nothing the model sends can become a keyword
                 # that changes which tool runs.
-                return await tool.handler(arguments)
+                result = await tool.handler(arguments)
+            if tool.untrusted:
+                self.taint.touch(name)
+            return result
         except Exception as exc:  # noqa: BLE001 - tool failures become observations
             return {"error": f"{type(exc).__name__}: {exc}"}
 
@@ -95,6 +162,18 @@ def local_tools(registry, workspace):
             raise ValueError("Hidden paths are not accessible")
         return target
 
+    taint = registry.taint
+
+    def relative(target):
+        return str(target.relative_to(root))
+
+    def written(target, replaced=False):
+        """A file written in a tainted session carries that taint; a clean rewrite clears it."""
+        if taint.active:
+            taint.mark(relative(target))
+        elif replaced:
+            taint.clear(relative(target))
+
     def visible_files(start):
         """Every readable file under start, skipping hidden names and links that leave the workspace."""
         for path in sorted(start.rglob("*")):
@@ -117,7 +196,10 @@ def local_tools(registry, workspace):
         return names[:1000]
 
     async def read_file(args):
-        lines = read_text(safe(args["path"])).splitlines()
+        target = safe(args["path"])
+        lines = read_text(target).splitlines()
+        if relative(target) in taint.marked:
+            taint.touch(f"{relative(target)}, a file written after outside content was read")
         first = max(args.get("start_line", 1), 1)
         chunk, size = [], 0
         for line in lines[first - 1 : first - 1 + args.get("max_lines", 500)]:
@@ -142,6 +224,8 @@ def local_tools(registry, workspace):
                 continue
             for number, line in enumerate(text.splitlines(), 1):
                 if pattern.search(line):
+                    if relative(path) in taint.marked:
+                        taint.touch(f"{relative(path)}, a file written after outside content was read")
                     matches.append(f"{path.relative_to(root)}:{number}: {line.strip()[:300]}")
                     if len(matches) >= 200:
                         return {"matches": matches, "note": "Stopped at 200 matches. Narrow the query."}
@@ -156,6 +240,7 @@ def local_tools(registry, workspace):
         target = safe(args["path"])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(args["content"])
+        written(target, replaced=True)
         return {"written": args["path"]}
 
     async def append_file(args):
@@ -164,6 +249,7 @@ def local_tools(registry, workspace):
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a") as file:
             file.write(args["content"])
+        written(target)
         return {"appended": args["path"]}
 
     async def edit_file(args):
@@ -174,6 +260,7 @@ def local_tools(registry, workspace):
             raise ValueError(f"old_text must match exactly once; it matches {found} times")
         check_size(args["new_text"])
         target.write_text(text.replace(args["old_text"], args["new_text"], 1))
+        written(target)
         return {"edited": args["path"]}
 
     string, integer, boolean = {"type": "string"}, {"type": "integer", "minimum": 1}, {"type": "boolean"}
