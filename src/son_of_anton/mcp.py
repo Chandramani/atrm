@@ -60,11 +60,13 @@ class MCPConnections:
     A server that fails to start is reported and skipped; the others still load.
     """
 
-    def __init__(self, servers, registry, base=".", connect_timeout=30, warn=None):
+    def __init__(self, servers, registry, base=".", connect_timeout=30, warn=None,
+                 interactive=False, token_store="keychain"):
         self.servers = servers
         self.registry = registry
         self.base = Path(base)
         self.connect_timeout = connect_timeout
+        self.interactive, self.token_store = interactive, token_store  # for OAuth sign-in
         self.warn = warn or (lambda message: print(message, file=sys.stderr))
         self.connected = {}  # server name -> names of the tools registered from it
         self.failed = {}  # server name -> why it could not be used
@@ -87,7 +89,14 @@ class MCPConnections:
             )
         elif config["transport"] == "http":
             headers = {k: expand(v) for k, v in config.get("headers", {}).items()}
-            http = await stack.enter_async_context(create_mcp_http_client(headers=headers))
+            auth = None
+            if config.get("auth") == "oauth":
+                from .auth import oauth_provider
+
+                auth, _ = oauth_provider(name, config, self.base, self.interactive, self.token_store)
+            elif config.get("auth"):
+                raise ValueError('auth must be "oauth" when set')
+            http = await stack.enter_async_context(create_mcp_http_client(headers=headers, auth=auth))
             transport = streamable_http_client(config["url"], http_client=http)
         else:
             raise ValueError("MCP transport must be stdio or http")
@@ -183,6 +192,8 @@ def reason_for(exc):
         return f"the configuration is missing {exc}"
     if isinstance(exc, FileNotFoundError):
         return f"program not found: {exc.filename or exc}"
+    if type(exc).__name__ in ("LoginRequired", "OAuthFlowError", "OAuthTokenError", "OAuthRegistrationError"):
+        return str(exc)
     if isinstance(exc, asyncio.CancelledError):
         return "the connection was cancelled (the server may be unreachable or have exited)"
     return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__

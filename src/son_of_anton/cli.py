@@ -55,10 +55,21 @@ cache_read = 0.10
 # env = {}
 # auto_approve_tools = []
 
+# A remote server with a fixed token.
 # [mcp_servers.remote]
 # transport = "http"
 # url = "https://your-server.example/mcp"
 # headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
+# auto_approve_tools = []
+
+# A remote server you sign in to. Run `anton login hosted` once; the tokens go in your
+# system keychain and renew by themselves.
+# [mcp_servers.hosted]
+# transport = "http"
+# url = "https://mcp.example.com/mcp"
+# auth = "oauth"
+# scope = "read write"             # optional: ask for these scopes
+# oauth_port = 8976                # optional: local port that receives the sign-in redirect
 # auto_approve_tools = []
 """
 
@@ -204,6 +215,41 @@ def make_approver(yes):
     return approve
 
 
+def oauth_server(config, name):
+    servers = config.get("mcp_servers", {})
+    if name not in servers:
+        raise UserError(f"No MCP server called {name!r} in anton.toml. Configured: {', '.join(servers) or 'none'}.")
+    if servers[name].get("auth") != "oauth":
+        raise UserError(f'{name} does not use OAuth. Add auth = "oauth" to its block in anton.toml.')
+    return servers[name]
+
+
+async def login(args):
+    """Sign in to one OAuth server through the browser, and keep the tokens for later runs."""
+    config, base = load_config(args.config)
+    server = oauth_server(config, args.server)
+    registry = Registry(make_approver(False))
+    connections = MCPConnections({args.server: server}, registry, base, connect_timeout=330,
+                                 warn=lambda message: None, interactive=True,
+                                 token_store=config.get("token_store", "keychain"))
+    async with connections:
+        if args.server in connections.failed:
+            raise UserError(f"Could not sign in to {args.server}: {connections.failed[args.server]}")
+        print(f"Signed in to {args.server}: {len(connections.connected[args.server])} tools available. "
+              "The tokens are stored in your keychain and renewed automatically.")
+    return 0
+
+
+def logout(args):
+    from .auth import TokenStore, secret_store
+
+    config, base = load_config(args.config)
+    server = oauth_server(config, args.server)
+    TokenStore(secret_store(config.get("token_store", "keychain"), base), args.server, server["url"]).forget()
+    print(f"Signed out of {args.server}: its stored tokens and registration were removed.")
+    return 0
+
+
 async def doctor(args):
     config, base = load_config(args.config)
     problems = 0
@@ -224,7 +270,8 @@ async def doctor(args):
     report("skills", True, f"{len(skills) - own} built in, {own} of your own")
     registry = Registry(make_approver(False))
     servers = config.get("mcp_servers", {})
-    async with MCPConnections(servers, registry, base, warn=lambda message: None) as connections:
+    async with MCPConnections(servers, registry, base, warn=lambda message: None,
+                              token_store=config.get("token_store", "keychain")) as connections:
         for name in servers:
             if name in connections.failed:
                 report(f"mcp {name}", False, f"not connected: {connections.failed[name]}")
@@ -266,6 +313,10 @@ async def run(args):
         return init(Path.cwd())
     if args.command == "doctor":
         return await doctor(args)
+    if args.command == "login":
+        return await login(args)
+    if args.command == "logout":
+        return logout(args)
     config, base = load_config(args.config)
     skills = load_skills(base / config.get("skills_dir", "skills"))
     if args.command == "skills":
@@ -299,7 +350,8 @@ async def run(args):
     note = (lambda text: None) if args.quiet else (lambda text: print(text, file=sys.stderr))
 
     async with (
-        MCPConnections(config.get("mcp_servers", {}), registry, base) as connections,
+        MCPConnections(config.get("mcp_servers", {}), registry, base,
+                       token_store=config.get("token_store", "keychain")) as connections,
         anthropic.AsyncAnthropic(max_retries=2) as client,
     ):
         context = "Your workspace is a folder of the user's files. Paths are relative to it."
@@ -351,6 +403,9 @@ def main(argv=None):
     check = sub.add_parser("doctor", help="Check the setup: settings, key, skills and MCP servers")
     check.add_argument("--live", action="store_true", help="also make one small call to the model")
     sub.add_parser("skills", help="List available skills")
+    for name, text in (("login", "Sign in to an OAuth MCP server through your browser"),
+                       ("logout", "Remove the stored sign-in for an OAuth MCP server")):
+        sub.add_parser(name, help=text).add_argument("server", help="its name in anton.toml")
     for name in ("run", "chat"):
         p = sub.add_parser(name, help="Do one task" if name == "run" else "Talk back and forth")
         if name == "run":

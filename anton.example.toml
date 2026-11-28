@@ -36,8 +36,19 @@ cache_read = 0.10
 # env = {}
 # auto_approve_tools = []
 
+# A remote server with a fixed token.
 # [mcp_servers.remote]
 # transport = "http"
 # url = "https://your-server.example/mcp"
 # headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
+# auto_approve_tools = []
+
+# A remote server you sign in to. Run `anton login hosted` once; the tokens go in your
+# system keychain and renew by themselves.
+# [mcp_servers.hosted]
+# transport = "http"
+# url = "https://mcp.example.com/mcp"
+# auth = "oauth"
+# scope = "read write"             # optional: ask for these scopes
+# oauth_port = 8976                # optional: local port that receives the sign-in redirect
 # auto_approve_tools = []

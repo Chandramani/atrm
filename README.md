@@ -2,7 +2,7 @@
 
 A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything.
 
-It is a command-line program in about 1,000 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
+It is a command-line program in about 1,300 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
 
 ## Start in five minutes
 
@@ -131,7 +131,7 @@ anton run "Create a note called priorities with three questions for planning my 
 
 `notes__list_notes` runs without asking; `notes__add_note` asks first.
 
-A server from npm, and a remote one:
+A server from npm, and a remote one with a fixed token:
 
 ```toml
 [mcp_servers.documents]
@@ -148,7 +148,31 @@ headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
 - **Secrets.** `${NAME}` is filled from `.env` or your shell, and a server whose variable is missing is not started. A local server receives only `PATH`, `HOME` and what its `env` table lists.
 - **Where servers run.** Local servers start in the folder that holds `anton.toml`, so relative paths in `args` resolve from there. Their log output goes to `.anton/logs/mcp-<name>.log`.
 - **Failures.** A server that cannot start or be reached is reported and skipped. The run continues with the rest, and the agent is told which sources are missing.
-- **Remote servers** use Streamable HTTP with fixed headers. OAuth sign-in flows are not implemented.
+- **Remote servers** use Streamable HTTP, with fixed headers or OAuth sign-in.
+
+### Servers you sign in to (OAuth)
+
+Hosted MCP servers usually ask you to sign in. Mark the server with `auth = "oauth"`:
+
+```toml
+[mcp_servers.hosted]
+transport = "http"
+url = "https://mcp.example.com/mcp"
+auth = "oauth"
+```
+
+```sh
+anton login hosted     # opens your browser; sign in and approve
+anton doctor           # shows the server connected, with its tool count
+anton logout hosted    # removes the stored sign-in
+```
+
+`anton login` discovers the server's authorization server, registers Anton as a client, and runs the authorization-code flow with PKCE. Your browser is sent back to a listener on `127.0.0.1`, which is only open while you sign in.
+
+- **Where tokens live.** In your system keychain: the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. Nothing is written to the project folder. On a machine with no keychain, set `token_store = "file"` in `anton.toml` to use an owner-only file under `.anton/`.
+- **Renewal.** An expired access token is renewed with its refresh token, with no browser, so scheduled runs keep working.
+- **Unattended runs never open a browser.** If a server needs a fresh sign-in, it is skipped with the message to run `anton login <name>`, like any other server that cannot be reached.
+- **Options.** `scope = "read write"` asks for specific scopes. `oauth_port` changes the local port for the redirect (8976 by default); sign in again after changing it, since the server registered the old address.
 
 Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
 
@@ -193,8 +217,9 @@ task + session history + selected skill
 | `agent.py` | The loop, the system prompt, stop handling, usage totals, history summarising |
 | `tools.py` | The tool registry, validation, approval, and the six workspace tools |
 | `mcp.py` | Connecting to servers, naming and registering their tools, flattening results |
+| `auth.py` | OAuth sign-in for remote servers, the redirect listener, and token storage in the keychain |
 | `skills.py` | Loading built-in and user skills |
-| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `skills`, `run` and `chat` commands |
+| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `run` and `chat` commands |
 
 Design points:
 
@@ -218,6 +243,7 @@ Design points:
 | `max_tokens` | The longest single reply |
 | `auto_approve_tools` | Tools that run without asking |
 | `compact_at_tokens` | Summarise a session's history past this size |
+| `token_store` | Where OAuth tokens are kept: `keychain` (the default) or `file` |
 | `[pricing]` | Prices per million tokens, used only to print what a run cost |
 | `[mcp_servers.*]` | One block per MCP server |
 
@@ -237,7 +263,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising, the command line, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising, the command line, a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another, and the OAuth sign-in, reuse, renewal and sign-out against a local authorization server. They need no API key. `anton doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 
