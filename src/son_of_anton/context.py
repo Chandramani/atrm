@@ -226,7 +226,7 @@ def scratch_tools(registry, scratchpad):
         "Read part of a large result that was saved to the scratchpad. Give start_line to page "
         "through it, or query to get only the lines containing a phrase.",
         object_schema({"name": string, "start_line": integer, "max_lines": integer, "query": string}, ["name"]),
-        read_scratch, False,
+        read_scratch, False, private=True,
     ))
     registry.add(Tool(
         "save_note",

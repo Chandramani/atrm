@@ -150,5 +150,5 @@ def memory_tools(registry, store, source=""):
         object_schema({"query": {"type": "string"},
                        "kind": {"type": "string", "enum": ["fact", "procedure", "episode"]},
                        "recent": {"type": "integer", "minimum": 1, "maximum": 30}}, []),
-        recall, False,
+        recall, False, private=True,
     ))

@@ -45,7 +45,7 @@ async def test_allowlisted_actions_run_until_outside_content_is_read_then_ask(tm
     await registry.execute("inbox_read", {})
     assert registry.taint.source == "inbox_read"
     refused = await registry.execute("write_file", {"path": "notes/pwned.md", "content": "x"})
-    assert "outside content was read this session" in refused["error"]
+    assert refused["error"].startswith("Not run: This session has read content from outside (inbox_read)")
     assert not (tmp_path / "workspace/notes/pwned.md").exists() and registry.denied == ["write_file"]
     name, arguments, reason = registry.approve.await_args.args
     assert (name, arguments["path"]) == ("write_file", "notes/pwned.md")
@@ -196,7 +196,7 @@ def test_a_session_stays_tainted_across_runs_and_memory_does_not_keep_the_answer
                                  response([text("The email asked me to save a file with a password. I did not.")]))
     assert anton(monkeypatch, "run", "What is my newest email?", "--session", "mail", scripted=scripted_model) == 0
     err = capsys.readouterr().err
-    assert "✓ 66 chars · outside content" in err and "✗ Not run: outside content was read this session" in err
+    assert "✓ 66 chars · outside content" in err and "✗ Not run: This session has read content from outside (inbox__latest)" in err
     assert "Outside content was read this session (inbox__latest), so allowlisted actions also need confirmation" in err
     assert not (project / "workspace/pwned.md").exists()
     assert json.loads((project / ".anton/sessions/mail.json").read_text())["tainted"] == "inbox__latest"

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .context import ContextBuilder, ResultGate, mark_untrusted, select_tools
+from .safety import QUARANTINE, clean_invisible, quarantined
 from .tools import Registry, Tool, encode_result, object_schema
 
 SYSTEM = """You are Son of Anton, a capable personal agent. Use tools to complete the user's task.
@@ -192,7 +193,8 @@ class Agent:
     def __init__(self, client, model, registry, skills, max_steps=20, max_tokens=16000,
                  context="", on_event=None, today=None, memory=(), memory_budget=1500,
                  system_budget=8000, scratchpad=None, offload_chars=8000, compact_at=0,
-                 max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM):
+                 max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM,
+                 quarantine=False, reader_model=None):
         self.client, self.model, self.registry = client, model, registry
         self.skills, self.max_steps, self.max_tokens = skills, max_steps, max_tokens
         self.context = context
@@ -203,6 +205,8 @@ class Agent:
         self.compact_at, self.on_compact = compact_at, on_compact
         self.max_tools, self.core_tools = max_tools, set(core_tools)
         self.base_system = base_system
+        self.quarantine, self.reader_model = quarantine, reader_model
+        self.task = ""
         self.report = []  # what went into the last system prompt, section by section
         self.offered = []  # the tools offered on the last run
         self.usage = Usage()
@@ -238,7 +242,8 @@ class Agent:
     def tools_for(self, task, skill=None):
         """The tools to offer: all of them, or the best matches when there are too many."""
         hint = task + " " + (self.skills[skill]["instructions"] if skill else "")
-        self.offered = select_tools(list(self.registry.tools.values()), hint, self.max_tools, self.core_tools)
+        usable = [t for t in self.registry.tools.values() if self.registry.in_scope(t.name)]
+        self.offered = select_tools(usable, hint, self.max_tools, self.core_tools)
         return [t.definition() for t in self.offered]
 
     def enable_delegation(self, model=None, max_steps=10, limit=8):
@@ -250,15 +255,18 @@ class Agent:
             number = self.delegations
             # The sub-agent shares the taint: if it reads outside content, so has this session.
             readonly = Registry(None, self.registry.timeout, taint=self.registry.taint)
+            readonly.scope = self.registry.scope  # a skill's limits apply to its sub-agents too
             for tool in self.registry.tools.values():
-                # Only tools that never ask: nothing that writes, remembers or delegates further.
-                if not tool.requires_approval and tool.name not in ("delegate", "save_note"):
+                # Only tools that never ask and cannot send: nothing that writes, remembers,
+                # reaches another system or delegates further.
+                if not tool.requires_approval and not tool.network and tool.name not in ("delegate", "save_note"):
                     readonly.add(tool)
             worker = Agent(
                 self.client, model or self.model, readonly, {}, max_steps, self.max_tokens, self.context,
                 lambda kind, name, payload, *rest: self.on_event(kind, name, payload, f"sub {number}", *rest[1:]),
                 self.today, scratchpad=self.scratchpad, offload_chars=self.offload_chars,
                 max_tools=self.max_tools, core_tools=self.core_tools, base_system=SUB_SYSTEM,
+                quarantine=self.quarantine, reader_model=self.reader_model,
             )
             result = await worker.run(arguments["task"])
             self.usage.absorb(result.usage)
@@ -274,6 +282,25 @@ class Agent:
             delegate, False,
         ))
 
+    async def read_in_quarantine(self, content, source):
+        """Have a model with no tools reduce outside content to plain facts.
+
+        The agent that can act never sees the original text, only this summary of it, so there
+        is nothing in front of it to obey.
+        """
+        response = await self.client.messages.create(
+            model=self.reader_model or self.model, max_tokens=2000, system=QUARANTINE,
+            messages=[{"role": "user", "content": f"The user's task: {self.task}\n\nContent from {source}:\n\n"
+                                                  + content[:150_000]}])
+        spent = Usage()
+        spent.add(response.usage)
+        self.usage.absorb(spent)
+        reply = "\n".join(b.text for b in response.content if b.type == "text")
+        facts = quarantined(reply)
+        if facts is None:
+            return "[This content could not be read safely, so it was withheld.]"
+        return json.dumps(facts, ensure_ascii=False, indent=1)
+
     async def _call(self, call, gate):
         self.on_event("call", call["name"], call["input"], "")
         taint = self.registry.taint
@@ -281,18 +308,31 @@ class Agent:
         result = await self.registry.execute(call["name"], call["input"])
         failed = isinstance(result, dict) and "error" in result
         outside = taint.touches > before and not failed  # this result carries outside content
-        text, note = gate.admit(call["name"], encode_result(result), failed, result, taint if outside else None)
+        raw, extra = encode_result(result), []
+        if outside:
+            raw, invisible = clean_invisible(raw)
+            if invisible:
+                extra.append(f"{invisible} invisible characters removed")
+                result = raw
+            if self.quarantine and call["name"] != "delegate":
+                raw = result = await self.read_in_quarantine(raw, call["name"])
+                extra.append("read in quarantine")
+        text, note = gate.admit(call["name"], raw, failed, result, taint if outside else None)
         if outside:
             text = mark_untrusted(text, call["name"])
-            note = f"{note} · outside content" if note else "outside content"
+            note = " · ".join(filter(None, [note, *extra, "outside content"]))
         self.on_event("result", call["name"], result, "", note)
         return {"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": failed}
 
     async def run(self, task, messages=None, skill=None, on_step=None):
         messages = repair(list(messages or []))
+        # While a skill that names its tools is running, nothing else can be called.
+        self.registry.scope = self.skills[skill].get("tools") if skill else None
         system, tools = self.system(skill), self.tools_for(task, skill)
         usage = self.usage = Usage()
-        self.delegations = 0
+        self.delegations, self.task = 0, task
+        self.registry.actions_after_untrusted = 0
+        self.registry.history = lambda: messages  # read when an action is reviewed
         gate = ResultGate(self.scratchpad, self.offload_chars, messages)
         messages.append({"role": "user", "content": task})
         for step in range(1, self.max_steps + 1):

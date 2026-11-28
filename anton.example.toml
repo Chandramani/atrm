@@ -14,6 +14,10 @@ auto_approve_tools = []            # for example ["write_file", "append_file"]
 # nobody is there to ask. Tools listed here keep running unasked even then: list only what
 # you would let a stranger's email trigger.
 allow_after_untrusted = []
+max_actions_after_untrusted = 5    # at most this many changing actions per task once outside content is read; 0 for no limit
+untrusted_paths = []               # workspace folders that hold outside content, for example ["downloads", "inbox"]
+quarantine_outside_content = false # true: a model with no tools reads outside content and passes on only facts
+egress_max_chars = 300             # after outside content, a tool that can send asks before sending more than this
 
 # Summarise the history when a session's context passes this many tokens. The latest
 # exchanges are kept word for word, and so are notes saved with save_note.
@@ -52,6 +56,8 @@ cache_read = 0.10
 # [google]
 # credentials_file = "google_client.json"   # or: client_id = "${GOOGLE_CLIENT_ID}" and client_secret = "${GOOGLE_CLIENT_SECRET}"
 # services = ["gmail", "calendar", "drive"]
+# gmail_query = "label:inbox -category:promotions"   # optional: the only mail it may read
+# drive_folders = ["<folder id>"]                    # optional: the only Drive folders it may read
 
 # MCP servers add sources and actions. Local servers are programs that run with your
 # permissions: review one before enabling it.
@@ -59,9 +65,12 @@ cache_read = 0.10
 # transport = "stdio"
 # command = "python"
 # args = ["examples/notes_server.py"]
-# read_only_tools = ["list_notes"]   # tools that only read: never ask, and sub-agents may use them
+# read_only_tools = ["list_notes"]   # tools that only read: never ask
 # auto_approve_tools = []            # tools that act: run unasked until outside content is read
 # trusted = true                     # this server's results are your own data, not outside content
+# local_only = true                  # this server cannot send anything off this machine
+# allowed_hosts = ["api.example.com"]  # the only sites its tools may be pointed at without asking
+# private = false                    # its results are public information, not your data
 
 # A server from npm, here the reference filesystem server pointed at one more folder.
 # Secrets a server needs go in `env`, as ${NAME} references to variables in .env or your shell.

@@ -31,5 +31,7 @@ def load_skills(directory=None):
                 "instructions": match[2],
                 "directory": str(path.parent.resolve()),
                 "builtin": source is BUILTIN,
+                # The only tools usable while this skill runs, as name patterns; None means all.
+                "tools": [str(t) for t in metadata["tools"]] if metadata.get("tools") else None,
             }
     return skills

@@ -12,7 +12,7 @@ SERVER = Path(__file__).resolve().parents[1] / "examples" / "notes_server.py"
 
 
 def notes(**extra):
-    return {"command": sys.executable, "args": [str(SERVER)], "read_only_tools": ["list_notes"], **extra}
+    return {"command": sys.executable, "args": [str(SERVER)], "read_only_tools": ["list_notes"], "local_only": True, **extra}
 
 
 async def test_real_stdio_server_discovery_and_action(tmp_path):
@@ -121,7 +121,7 @@ async def test_an_allowlisted_mcp_action_asks_again_once_outside_content_is_read
     approval = AsyncMock(return_value=False)
     registry = Registry(approval)
     config = {"notes": {"command": sys.executable, "args": [str(SERVER)], "read_only_tools": ["list_notes"],
-                        "auto_approve_tools": ["add_note"]}}
+                        "auto_approve_tools": ["add_note"], "local_only": True}}
     async with MCPConnections(config, registry, tmp_path):
         assert registry.tools["notes__add_note"].requires_approval and "notes__add_note" in registry.auto_approve
         assert not registry.tools["notes__list_notes"].requires_approval
@@ -129,7 +129,7 @@ async def test_an_allowlisted_mcp_action_asks_again_once_outside_content_is_read
         approval.assert_not_awaited()                              # allowlisted, and nothing from outside read yet
         assert registry.taint.source == "notes__add_note"          # its reply is outside content too
         refused = await registry.execute("notes__add_note", {"title": "second", "content": "x"})
-        assert "outside content was read this session" in refused["error"]
+        assert refused["error"].startswith("Not run: This session has read content from outside (notes__add_note)")
         assert not (tmp_path / "workspace/notes/second.txt").exists()
         assert "needs your confirmation even though it is allowlisted" in approval.await_args.args[2]
         assert await registry.execute("notes__list_notes", {}) == "first.txt"      # reading never asks

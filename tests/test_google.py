@@ -70,7 +70,7 @@ class FakeGoogle:
             return httpx2.Response(401, json={"error": {"message": "Invalid credentials"}})
         if path == "/gmail/v1/users/me/messages":
             wanted = params.get("q", "")
-            return httpx2.Response(200, json={"messages": [{"id": i} for i, m in self.messages.items()
+            return httpx2.Response(200, json={"messages": [{"id": i, "threadId": "th1"} for i, m in self.messages.items()
                                                            if not wanted or wanted.lower() in json.dumps(m).lower()]})
         if path.startswith("/gmail/v1/users/me/messages/"):
             return httpx2.Response(200, json=self.messages[path.rsplit("/", 1)[1]])
@@ -204,7 +204,7 @@ async def test_every_tool_reads_and_none_writes(tmp_path):
                       "to": "me@example.com", "subject": "Renewal call", "unread": True, "snippet": "Hi & hello"}]
     read = await registry.execute("gmail_read", {"id": "m1"})
     assert read["body"] == "The Northwind renewal call is Thursday at 3pm." and read["attachments"] == ["deck.pdf (2,048 bytes)"]
-    assert (await registry.execute("gmail_read", {"id": "m2"}))["body"] == "Offsite is Friday ."
+    assert (await registry.execute("gmail_read", {"id": "m2"}))["body"] == "Offsite is Friday."
     assert [m["subject"] for m in await registry.execute("gmail_thread", {"thread_id": "th1"})] == ["Renewal call", "Offsite"]
 
     events = await registry.execute("calendar_events", {"start": "2026-12-01", "end": "2026-12-05", "query": "renewal"})
@@ -267,7 +267,7 @@ def test_settings_and_small_helpers(tmp_path):
     assert when(None, now) == "2026-11-29T09:30:00+05:30"
     assert when("2026-12-03T15:00:00Z", now) == "2026-12-03T15:00:00+00:00"
     assert when("2026-12-03", now, end_of_day=True).startswith("2026-12-04T00:00:00")
-    assert strip_html("<p>One</p><style>p{}</style><div>Two &amp; three</div>") == "One\nTwo & three"
+    assert strip_html("<p>One</p><style>p{}</style><div>Two &amp; three</div>") == "One\n\nTwo & three"
 
 
 def test_the_agent_gets_google_tools_only_when_signed_in(project, monkeypatch, tmp_path, capsys):  # noqa: F811

@@ -1,4 +1,5 @@
 import asyncio
+import fnmatch
 import json
 import re
 from collections.abc import Awaitable, Callable
@@ -24,6 +25,7 @@ class Taint:
     def __init__(self, path=None):
         self.path = Path(path) if path else None
         self.source = None  # the first outside source read this session, or None
+        self.private = False  # whether the user's own data has been read this session
         self.touches = 0  # goes up each time a result carrying outside content is returned
         self.marked = set()
         if self.path and self.path.exists():
@@ -59,7 +61,10 @@ class Taint:
 class Tool:
     """A tool the model can call. The handler receives the arguments as one dict.
 
-    `untrusted` marks a tool whose results come from outside the user's control.
+    `untrusted` marks a tool whose results come from outside the user's control, `private` one
+    whose results are the user's own data, and `network` one that can send what it is given to
+    another system. `allowed_hosts`, when set, are the only sites a network tool may be pointed at
+    without asking.
     """
 
     name: str
@@ -68,13 +73,17 @@ class Tool:
     handler: Callable[[dict], Awaitable]
     requires_approval: bool = True
     untrusted: bool = False
+    private: bool = False
+    network: bool = False
+    allowed_hosts: tuple | None = None
 
     def definition(self):
         return {"name": self.name, "description": self.description, "input_schema": self.schema}
 
 
 class Registry:
-    def __init__(self, approve, timeout=60, auto_approve=(), taint=None, allow_after_untrusted=()):
+    def __init__(self, approve, timeout=60, auto_approve=(), taint=None, allow_after_untrusted=(),
+                 max_actions_after_untrusted=0, egress_max_chars=300, log=None):
         self.tools = {}
         self.approve = approve
         self.timeout = timeout
@@ -83,43 +92,100 @@ class Registry:
         self.allow_after_untrusted = set(allow_after_untrusted)
         self.confirmed = set()  # tools the user said "always" to after the session was tainted
         self.denied = []
+        self.max_actions_after_untrusted = max_actions_after_untrusted
+        self.egress_max_chars = egress_max_chars
+        self.actions_after_untrusted = 0
+        self.scope = None  # name patterns of the only tools usable right now, when a skill sets them
+        self.history = list  # returns the session's messages, for working out where values came from
+        self.log = log or (lambda *record, **details: None)
 
     def add(self, tool):
         if tool.name in self.tools:
             raise ValueError(f"Duplicate tool: {tool.name}")
         self.tools[tool.name] = tool
 
+    def in_scope(self, name):
+        return self.scope is None or any(fnmatch.fnmatchcase(name, pattern) for pattern in self.scope)
+
+    def review(self, tool, arguments):
+        """(whether it may run without asking, why not, what else to tell the user about it).
+
+        A tool is reviewed when it can change something or send something. The allowlist says
+        what the user is content to let run unasked; outside content narrows that.
+        """
+        from .safety import hosts_in, provenance
+
+        name, taint = tool.name, self.taint
+        findings = provenance(arguments, self.history(), self.tools, sending=tool.network)
+        allowed = not tool.requires_approval or name in self.auto_approve
+        exempt = name in self.allow_after_untrusted or name in self.confirmed
+        size = len(json.dumps(arguments))
+        reasons = []
+        if tool.requires_approval and allowed and taint.active and not exempt:
+            # The allowlist was granted for the user's own requests. After outside content has
+            # been read, what the agent wants may not be the user's wish.
+            reasons.append(f"This session has read content from outside ({taint.source}), so {name} "
+                           "needs your confirmation even though it is allowlisted.")
+        if tool.network and taint.active and taint.private and not exempt:
+            reasons.append(f"{name} can send data to another system, and this session has read both "
+                           f"your private data and content from outside ({taint.source}).")
+        if tool.network and taint.active and size > self.egress_max_chars and not exempt:
+            reasons.append(f"{name} would send {size:,} characters out after outside content was read.")
+        if tool.network and tool.allowed_hosts is not None:
+            elsewhere = [h for h in hosts_in(arguments)
+                         if not any(h == ok or h.endswith("." + ok) for ok in tool.allowed_hosts)]
+            if elsewhere:
+                reasons.append(f"{name} would contact {', '.join(elsewhere)}, which is not in this "
+                               "server's allowed_hosts.")
+        # These hold even for a tool the user exempted: an address or site that only the outside
+        # content supplied, and private text on its way out, are what an injection looks like.
+        for finding in findings:
+            if finding.kind == "copy" or (finding.kind == "outside" and finding.what in ("address", "site")):
+                reasons.append("Check this: " + finding.text + ".")
+        notes = [f.text for f in findings if not any(f.text in reason for reason in reasons)]
+        return allowed and not reasons, reasons, notes
+
     async def execute(self, name, arguments):
         try:
             tool = self.tools.get(name)
             if tool is None:
                 return {"error": f"Unknown tool: {name}"}
+            if not self.in_scope(name):
+                return {"error": f"{name} is not available for this skill."}
             validate(arguments, tool.schema)
-            if tool.requires_approval:
-                allowed, reason = name in self.auto_approve, ""
-                if (allowed and self.taint.active and name not in self.allow_after_untrusted
-                        and name not in self.confirmed):
-                    # The allowlist was granted for the user's own requests. After outside
-                    # content has been read, what the agent wants may not be the user's wish.
-                    allowed = False
-                    reason = (f"This session has read content from outside ({self.taint.source}), so "
-                              f"{name} needs your confirmation even though it is allowlisted.")
+            if tool.requires_approval or tool.network:  # it can change something or send something
+                allowed, reasons, notes = self.review(tool, arguments)
+                tainted = self.taint.source
+                if (tainted and self.max_actions_after_untrusted
+                        and self.actions_after_untrusted >= self.max_actions_after_untrusted):
+                    self.denied.append(name)
+                    self.log(name, arguments, "refused: action limit", tainted, reasons)
+                    return {"error": f"Not run: the limit of {self.max_actions_after_untrusted} actions after "
+                                     "reading outside content has been reached for this task."}
+                decision = "ran: allowlisted" if tool.requires_approval else "ran: read-only"
                 if not allowed:
-                    answer = await (self.approve(name, arguments, reason) if reason
+                    explanation = "\n".join(reasons + notes)
+                    answer = await (self.approve(name, arguments, explanation) if explanation
                                     else self.approve(name, arguments))
                     if answer == "always":
                         (self.confirmed if self.taint.active else self.auto_approve).add(name)
                     elif not answer:
                         self.denied.append(name)
-                        if reason:
-                            return {"error": "Not run: outside content was read this session, so this "
-                                             "action needs the user's confirmation and none was given. "
-                                             "Do not retry it another way."}
+                        self.log(name, arguments, "refused", tainted, reasons)
+                        if reasons:
+                            return {"error": "Not run: " + " ".join(reasons) + " No confirmation was "
+                                             "given. Do not retry it another way."}
                         return {"error": "Action denied by user. Do not retry it another way."}
+                    decision = "ran: approved by the user"
+                self.log(name, arguments, decision, tainted, reasons)
+                if tainted:
+                    self.actions_after_untrusted += 1
             async with asyncio.timeout(self.timeout):
                 # The arguments stay one dict: nothing the model sends can become a keyword
                 # that changes which tool runs.
                 result = await tool.handler(arguments)
+            if tool.private:
+                self.taint.private = True
             if tool.untrusted:
                 self.taint.touch(name)
             return result
@@ -150,9 +216,10 @@ def read_text(path):
     return path.read_text(errors="replace")
 
 
-def local_tools(registry, workspace):
+def local_tools(registry, workspace, untrusted_paths=()):
     root = Path(workspace).resolve()
     root.mkdir(parents=True, exist_ok=True)
+    outside_folders = [str(folder).strip("/") for folder in untrusted_paths if str(folder).strip("/")]
 
     def safe(path):
         target = (root / path).resolve()
@@ -166,6 +233,15 @@ def local_tools(registry, workspace):
 
     def relative(target):
         return str(target.relative_to(root))
+
+    def from_outside(target):
+        """Why this file counts as outside content, or None when it is the user's own."""
+        name = relative(target)
+        if name in taint.marked:
+            return f"{name}, a file written after outside content was read"
+        if any(name == folder or name.startswith(folder + "/") for folder in outside_folders):
+            return f"{name}, in a folder you marked as holding outside content"
+        return None
 
     def written(target, replaced=False):
         """A file written in a tainted session carries that taint; a clean rewrite clears it."""
@@ -198,8 +274,8 @@ def local_tools(registry, workspace):
     async def read_file(args):
         target = safe(args["path"])
         lines = read_text(target).splitlines()
-        if relative(target) in taint.marked:
-            taint.touch(f"{relative(target)}, a file written after outside content was read")
+        if from_outside(target):
+            taint.touch(from_outside(target))
         first = max(args.get("start_line", 1), 1)
         chunk, size = [], 0
         for line in lines[first - 1 : first - 1 + args.get("max_lines", 500)]:
@@ -224,8 +300,8 @@ def local_tools(registry, workspace):
                 continue
             for number, line in enumerate(text.splitlines(), 1):
                 if pattern.search(line):
-                    if relative(path) in taint.marked:
-                        taint.touch(f"{relative(path)}, a file written after outside content was read")
+                    if from_outside(path):
+                        taint.touch(from_outside(path))
                     matches.append(f"{path.relative_to(root)}:{number}: {line.strip()[:300]}")
                     if len(matches) >= 200:
                         return {"matches": matches, "note": "Stopped at 200 matches. Narrow the query."}
@@ -274,7 +350,7 @@ def local_tools(registry, workspace):
         "read_file",
         "Read a workspace text or PDF file. Long files come back in parts: use start_line to continue.",
         object_schema({"path": string, "start_line": integer, "max_lines": integer}, ["path"]),
-        read_file, False,
+        read_file, False, private=True,
     ))
     registry.add(Tool(
         "search_files",
@@ -284,7 +360,7 @@ def local_tools(registry, workspace):
         object_schema(
             {"query": string, "path": string, "regex": boolean, "case_sensitive": boolean}, ["query"]
         ),
-        search_files, False,
+        search_files, False, private=True,
     ))
     registry.add(Tool(
         "write_file",

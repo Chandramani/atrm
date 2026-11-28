@@ -117,6 +117,10 @@ class MCPConnections:
         allowed = set(config.get("auto_approve_tools", []))
         read_only = set(config.get("read_only_tools", []))  # the user vouches these only read
         outside = not config.get("trusted", False)  # results come from outside unless declared trusted
+        # Any MCP tool is assumed able to send what it is given somewhere else, unless the user
+        # says the server works only on this machine. A server's own hints are not believed.
+        network = not config.get("local_only", False)
+        hosts = tuple(h.lower() for h in config["allowed_hosts"]) if "allowed_hosts" in config else None
         registered = []
         for remote in tools:
             local = tool_name(name, remote.name)
@@ -139,6 +143,9 @@ class MCPConnections:
                 handler(),
                 remote.name not in read_only,
                 outside,
+                private=config.get("private", True),  # its results are the user's data unless said otherwise
+                network=network,
+                allowed_hosts=hosts,
             ))
             if remote.name in allowed:
                 # Allowlisted, not read-only: runs unasked until the session reads outside content.
