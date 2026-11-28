@@ -37,6 +37,7 @@ async def test_list_search_and_read_in_parts(tools):
     assert (await registry.execute("search_files", {"query": "RENEWAL", "case_sensitive": True}))["matches"] == []
     assert (await registry.execute("search_files", {"query": r"\d+pm", "regex": True, "path": "notes"}))["matches"] == [
         "notes/monday.md:1: Renewal call Thursday 3pm"]
+    assert (await registry.execute("search_files", {"query": "monday"}))["matches"] == ["notes/monday.md: (the file name matches)"]
     (workspace / "long.txt").write_text("\n".join(f"line {n}" for n in range(1, 11)))
     part = await registry.execute("read_file", {"path": "long.txt", "start_line": 3, "max_lines": 4})
     assert part["text"] == "line 3\nline 4\nline 5\nline 6"
@@ -82,4 +83,4 @@ async def test_pdf_text_is_read(tools):
 def test_results_are_sent_as_text_and_capped():
     assert encode_result("plain") == "plain"
     assert encode_result({"a": 1}) == '{"a": 1}'
-    assert encode_result("x" * 30000).endswith(" [truncated]")
+    assert encode_result("x" * 400_001).endswith(" [truncated]")

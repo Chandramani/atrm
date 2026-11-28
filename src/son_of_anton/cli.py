@@ -11,10 +11,15 @@ from pathlib import Path
 
 import anthropic
 
-from .agent import Agent, compact
+from .agent import Agent, Usage, compact
+from .context import Scratchpad, scratch_tools
 from .mcp import MCPConnections
+from .memory import KINDS, MemoryStore, memory_tools
 from .skills import load_skills
 from .tools import Registry, Tool, local_tools, object_schema
+
+CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_file", "edit_file",
+              "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate")
 
 CONFIG_TEMPLATE = """\
 # Son of Anton settings. Paths are relative to this file.
@@ -28,8 +33,29 @@ max_tokens = 16000                 # longest single reply
 # refused when there is no terminal to ask in (cron, pipes). Reading never asks.
 auto_approve_tools = []            # for example ["write_file", "append_file"]
 
-# Summarise the history when a session's context passes this many tokens.
+# Summarise the history when a session's context passes this many tokens. The latest
+# exchanges are kept word for word, and so are notes saved with save_note.
 compact_at_tokens = 150000
+
+# Long-term memory: facts and procedures saved with `remember`, shown to the agent in every
+# session, plus a one-line record of each run that `recall` can search.
+memory = true
+memory_budget_tokens = 1500        # the most memory text placed in the prompt
+record_episodes = true
+
+# A tool result longer than this is saved to the scratchpad; the agent sees the start of it
+# and reads the rest in parts.
+offload_chars = 8000
+
+# With more tools than this (MCP servers can add hundreds), only the best matches for the
+# task are offered. The built-in tools are always offered.
+max_tools = 40
+
+# Sub-agents: research handed to a worker with its own context and read-only tools.
+subagents = true
+subagent_model = ""                # empty means the same model; a smaller one is cheaper
+subagent_max_steps = 10
+max_subagents = 8                  # per task
 
 # Prices per million tokens, used only to print what a run cost. These are Claude Sonnet 5.5's;
 # change them with the model, or delete the block to hide the cost.
@@ -130,20 +156,21 @@ def brief(value, limit=70):
 
 
 def tracer(quiet, out=None):
-    """Prints each tool call and its outcome as the agent works."""
-    def show(kind, name, payload):
+    """Prints each tool call and its outcome as the agent works. Sub-agents' lines are tagged."""
+    def show(kind, name, payload, tag="", note=None):
         if quiet:
             return
         stream = out or sys.stderr
+        pad = f"    [{tag}] " if tag else "  "
         if kind == "call":
             arguments = ", ".join(f"{k}={brief(v, 50)}" for k, v in payload.items())
-            print(f"  → {name}({arguments})", file=stream, flush=True)
+            print(f"{pad}→ {name}({arguments})", file=stream, flush=True)
         elif isinstance(payload, dict) and "error" in payload:
-            print(f"    ✗ {brief(payload['error'], 160)}", file=stream, flush=True)
+            print(f"{pad}  ✗ {brief(payload['error'], 160)}", file=stream, flush=True)
         else:
             size = len(payload) if isinstance(payload, str | list) else len(json.dumps(payload, default=str))
             unit = "items" if isinstance(payload, list) else "chars"
-            print(f"    ✓ {size:,} {unit}", file=stream, flush=True)
+            print(f"{pad}  ✓ {size:,} {unit}{f' · {note}' if note else ''}", file=stream, flush=True)
     return show
 
 
@@ -308,6 +335,48 @@ def explain(error):
     return str(error)
 
 
+def memory_command(args, base):
+    store = MemoryStore(base / ".anton" / "memory.jsonl")
+    if args.action == "add":
+        if not args.text:
+            raise UserError("Give the text to remember: anton memory add \"...\"")
+        action, item = store.remember(args.kind, args.text, args.key, "command line")
+        print(f"{action}: {item['id']}  {item['text']}")
+    elif args.action == "forget":
+        if not args.text:
+            raise UserError("Give the id to forget. `anton memory` lists them.")
+        print("Forgotten." if store.forget(args.text) else f"No memory has the id {args.text}.")
+    else:
+        shown = store.items if args.all else store.active()
+        shown = [m for m in shown if args.all or m["kind"] != "episode" or args.episodes]
+        for item in shown:
+            state = "" if item["superseded_by"] is None else "  (replaced)"
+            key = f" [{item['key']}]" if item["key"] else ""
+            print(f"{item['id']}  {item['kind']:<9}{key} {item['text']}{state}")
+        hidden = len(store.active("episode")) if not (args.all or args.episodes) else 0
+        if not shown:
+            print("Nothing remembered yet.")
+        if hidden:
+            print(f"({hidden} session records not shown; add --episodes)")
+    return 0
+
+
+def show_context(agent, task, skill, registry):
+    """What would be sent for this task, without calling the model."""
+    text = agent.system(skill)
+    definitions = agent.tools_for(task, skill)
+    print("System prompt sections:")
+    for row in agent.report:
+        print(f"  {row['status']:<9}{row['tokens']:>6,}  {row['section']}")
+    tool_tokens = sum(len(json.dumps(d)) for d in definitions) // 4
+    print(f"Tools: {len(definitions)} of {len(registry.tools)} offered, about {tool_tokens:,} tokens")
+    left_out = sorted(set(registry.tools) - {t.name for t in agent.offered})
+    if left_out:
+        print("  not offered for this task: " + ", ".join(left_out))
+    print(f"Total before the conversation: about {len(text) // 4 + tool_tokens:,} tokens")
+    return 0
+
+
 async def run(args):
     if args.command == "init":
         return init(Path.cwd())
@@ -318,6 +387,8 @@ async def run(args):
     if args.command == "logout":
         return logout(args)
     config, base = load_config(args.config)
+    if args.command == "memory":
+        return memory_command(args, base)
     skills = load_skills(base / config.get("skills_dir", "skills"))
     if args.command == "skills":
         for name, data in skills.items():
@@ -327,10 +398,12 @@ async def run(args):
         raise UserError(f"Unknown skill: {args.skill}. Run `anton skills` to see the list.")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.session):
         raise UserError("Session name must contain only letters, digits, underscores or hyphens")
-    need_key(base)
+    planning = args.command == "context"
+    if not planning:
+        need_key(base)
 
-    allowed = set(config.get("auto_approve_tools", [])) | set(args.approve or [])
-    registry = Registry(make_approver(args.yes), auto_approve=allowed)
+    allowed = set(config.get("auto_approve_tools", [])) | set(getattr(args, "approve", None) or [])
+    registry = Registry(make_approver(getattr(args, "yes", False)), auto_approve=allowed)
     local_tools(registry, base / config.get("workspace", "workspace"))
     if skills:
         async def read_skill(arguments):
@@ -341,38 +414,61 @@ async def run(args):
             object_schema({"name": {"type": "string", "enum": list(skills)}}, ["name"]),
             read_skill, False,
         ))
+    scratchpad = Scratchpad(base / ".anton" / "scratch" / args.session)
+    scratch_tools(registry, scratchpad)
+    store = None
+    if config.get("memory", True):
+        store = MemoryStore(base / ".anton" / "memory.jsonl")
+        memory_tools(registry, store, args.session)
 
     state = base / ".anton" / "sessions" / f"{args.session}.json"
-    if args.new and state.exists():
+    if getattr(args, "new", False) and state.exists():
         state.replace(state.with_name(f"{args.session}.{datetime.now():%Y%m%d-%H%M%S}.json"))
     messages, context_tokens = load_session(state)
     pricing, status = config.get("pricing"), "done"
-    note = (lambda text: None) if args.quiet else (lambda text: print(text, file=sys.stderr))
+    quiet = getattr(args, "quiet", False)
+    note = (lambda text: None) if quiet else (lambda text: print(text, file=sys.stderr))
+    compact_at = config.get("compact_at_tokens", 150000)
+
+    def archive(history):
+        """Keep the full transcript beside the session before it is summarised."""
+        name = state.with_name(f"{args.session}.{datetime.now():%Y%m%d-%H%M%S}.json")
+        save_session(name, history)
+        note(f"History summarised to save space. The full transcript is in {name.name}.")
 
     async with (
         MCPConnections(config.get("mcp_servers", {}), registry, base,
                        token_store=config.get("token_store", "keychain")) as connections,
-        anthropic.AsyncAnthropic(max_retries=2) as client,
+        anthropic.AsyncAnthropic(api_key=None if not planning else "unused", max_retries=2) as client,
     ):
         context = "Your workspace is a folder of the user's files. Paths are relative to it."
         if connections.failed:
             context += (" These configured sources could not be reached this run, so say so if "
                         "the task needed them: " + ", ".join(connections.failed) + ".")
-        agent = Agent(client, config["model"], registry, skills, config.get("max_steps", 20),
-                      config.get("max_tokens", 16000), context, tracer(args.quiet))
+        agent = Agent(
+            client, config["model"], registry, skills, config.get("max_steps", 20),
+            config.get("max_tokens", 16000), context, tracer(quiet),
+            memory=store.standing() if store else (), memory_budget=config.get("memory_budget_tokens", 1500),
+            scratchpad=scratchpad, offload_chars=config.get("offload_chars", 8000), compact_at=compact_at,
+            max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=archive,
+        )
+        if config.get("subagents", True):
+            agent.enable_delegation(config.get("subagent_model") or None,
+                                    config.get("subagent_max_steps", 10), config.get("max_subagents", 8))
+        if planning:
+            return show_context(agent, args.task, args.skill, registry)
         while True:
             task = args.task if args.command == "run" else input("You> ").strip()
             if task in ("/exit", "/quit"):
                 break
             if not task:
                 continue
-            if messages and (args.compact or context_tokens > config.get("compact_at_tokens", 150000)):
-                archive = state.with_name(f"{args.session}.{datetime.now():%Y%m%d-%H%M%S}.json")
-                save_session(archive, messages, context_tokens)
-                messages = await compact(client, config["model"], messages)
+            spent = Usage()
+            if messages and (args.compact or context_tokens > compact_at):
+                archive(messages)
+                messages = await compact(client, config["model"], messages, scratchpad.notes(), usage=spent)
                 context_tokens = 0
                 save_session(state, messages)
-                note(f"History summarised to save space. The full transcript is in {archive.name}.")
 
             def checkpoint(history, usage):
                 save_session(state, history, usage.context_tokens)
@@ -382,8 +478,13 @@ async def run(args):
             except anthropic.APIError as error:
                 raise UserError(f"{explain(error)} Progress up to the last finished step is saved "
                                 f"in session {args.session!r}.") from None
+            result.usage.absorb(spent)
             messages, context_tokens, status = result.messages, result.usage.context_tokens, result.status
             save_session(state, messages, context_tokens)
+            if store and config.get("record_episodes", True):
+                # A one-line record of the run, so a later session can recall that it happened.
+                store.remember("episode", f"{datetime.now():%Y-%m-%d} [{args.session}] Asked: {brief(task, 160)} "
+                                          f"Result: {brief(result.answer, 240)}", source=args.session)
             note(usage_line(result, pricing))
             print(result.answer if args.command == "run" else f"\nAnton> {result.answer}\n")
             if registry.denied and not sys.stdin.isatty() and not args.yes:
@@ -403,6 +504,17 @@ def main(argv=None):
     check = sub.add_parser("doctor", help="Check the setup: settings, key, skills and MCP servers")
     check.add_argument("--live", action="store_true", help="also make one small call to the model")
     sub.add_parser("skills", help="List available skills")
+    memory = sub.add_parser("memory", help="See, add to or remove from long-term memory")
+    memory.add_argument("action", nargs="?", default="list", choices=["list", "add", "forget"])
+    memory.add_argument("text", nargs="?", help="the text to add, or the id to forget")
+    memory.add_argument("--kind", default="fact", choices=KINDS)
+    memory.add_argument("--key", help="a short name; a later memory with the same key replaces this one")
+    memory.add_argument("--episodes", action="store_true", help="include the records of past runs")
+    memory.add_argument("--all", action="store_true", help="include replaced memories too")
+    plan = sub.add_parser("context", help="Show what would be sent for a task, without calling the model")
+    plan.add_argument("task")
+    plan.add_argument("--skill")
+    plan.add_argument("--session", default="default")
     for name, text in (("login", "Sign in to an OAuth MCP server through your browser"),
                        ("logout", "Remove the stored sign-in for an OAuth MCP server")):
         sub.add_parser(name, help=text).add_argument("server", help="its name in anton.toml")

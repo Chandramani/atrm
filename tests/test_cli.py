@@ -189,3 +189,67 @@ def test_doctor_reports_each_part_of_the_setup(project, monkeypatch, capsys):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     assert anton(monkeypatch, "doctor") == 1
     assert "FAIL key" in capsys.readouterr().out
+
+
+def test_memory_command_adds_lists_and_forgets(project, monkeypatch, capsys):
+    assert anton(monkeypatch, "memory") == 0
+    assert "Nothing remembered yet." in capsys.readouterr().out
+    assert anton(monkeypatch, "memory", "add", "Reports to Sam", "--key", "manager") == 0
+    assert anton(monkeypatch, "memory", "add", "Reports to Priya", "--key", "manager") == 0
+    assert anton(monkeypatch, "memory", "add", "Briefs use British spelling", "--kind", "procedure") == 0
+    out = capsys.readouterr().out
+    assert out.count("add: ") == 2 and "update: " in out
+    assert anton(monkeypatch, "memory") == 0
+    listed = capsys.readouterr().out
+    assert "[manager] Reports to Priya" in listed and "Reports to Sam" not in listed and "procedure" in listed
+    assert anton(monkeypatch, "memory", "--all") == 0
+    assert "Reports to Sam  (replaced)" in capsys.readouterr().out
+    memory_id = next(line.split()[0] for line in listed.splitlines() if "Priya" in line)
+    assert anton(monkeypatch, "memory", "forget", memory_id) == 0
+    assert anton(monkeypatch, "memory", "forget", "nope") == 0
+    out = capsys.readouterr().out
+    assert "Forgotten." in out and "No memory has the id nope." in out
+    assert "Priya" not in (project / ".anton/memory.jsonl").read_text()
+    assert (project / ".anton/memory.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_memory_reaches_the_next_session_and_each_run_leaves_a_record(project, monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    remember = call("remember", {"kind": "procedure", "text": "Briefs use British spelling", "key": "spelling"})
+    scripted = fake_client(response([remember], "tool_use"), response([text("Could not save that.")]))
+    assert anton(monkeypatch, "run", "Always use British spelling", "--session", "one", scripted=scripted) == 0
+    assert "Refused because there is no terminal to ask in: remember." in capsys.readouterr().err
+    scripted = fake_client(response([remember], "tool_use"), response([text("Noted.")]))
+    assert anton(monkeypatch, "run", "Always use British spelling", "--session", "one", "--approve", "remember",
+                 scripted=scripted) == 0
+    assert "British spelling" not in scripted.messages.create.await_args_list[0].kwargs["system"]
+
+    other = fake_client(response([call("recall", {"query": "British spelling asked"})], "tool_use"), response([text("Yes.")]))
+    assert anton(monkeypatch, "run", "What do you know about me?", "--session", "two", scripted=other) == 0
+    sent = other.messages.create.await_args_list[0].kwargs
+    assert "- (procedure) Briefs use British spelling" in sent["system"]
+    assert {"remember", "recall", "delegate", "read_scratch", "save_note"} <= {t["name"] for t in sent["tools"]}
+    recalled = other.messages.create.await_args_list[1].kwargs["messages"][2]["content"][0]["content"]
+    assert "[one] Asked: Always use British spelling Result: Noted." in recalled      # the record of the earlier run
+    assert anton(monkeypatch, "memory", "--episodes") == 0
+    assert capsys.readouterr().out.count("episode") == 3
+
+    (project / "anton.toml").write_text('model = "m"\nmemory = false\nsubagents = false\n')
+    plain = fake_client(response([text("ok")]))
+    assert anton(monkeypatch, "run", "hi", "--session", "three", scripted=plain) == 0
+    sent = plain.messages.create.await_args.kwargs
+    assert "British" not in sent["system"] and not {"remember", "delegate"} & {t["name"] for t in sent["tools"]}
+
+
+def test_context_command_shows_what_would_be_sent_without_a_key(project, monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert anton(monkeypatch, "memory", "add", "Reports to Priya") == 0
+    capsys.readouterr()
+    assert anton(monkeypatch, "context", "Prepare today's brief", "--skill", "daily-brief") == 0
+    out = capsys.readouterr().out
+    for expected in ("System prompt sections:", "included", "Instructions", "Long-term memory", "Selected skill",
+                     "Tools: 12 of 12 offered", "Total before the conversation: about"):
+        assert expected in out
+    (project / "anton.toml").write_text('model = "m"\nmax_tools = 0\n')
+    assert anton(monkeypatch, "context", "hi") == 0
+    assert "Tools: 12 of 12 offered" in capsys.readouterr().out          # the built-in tools are always offered

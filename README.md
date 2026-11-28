@@ -1,8 +1,8 @@
 # Son of Anton
 
-A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything.
+A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, and can hand research to sub-agents.
 
-It is a command-line program in about 1,300 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
+It is a command-line program in about 1,900 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
 
 ## Start in five minutes
 
@@ -176,6 +176,83 @@ anton logout hosted    # removes the stored sign-in
 
 Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
 
+## Memory
+
+Anton remembers across sessions, in a file you can read and edit: `.anton/memory.jsonl`.
+
+| Kind | What it is | How it gets there | Where it is used |
+|---|---|---|---|
+| Procedure | How you want things done: "Write dates like 3 Dec 2026" | The agent saves it with `remember` when you state a standing preference, and asks first | In the prompt of every session, as a standing instruction |
+| Fact | Something true about you or your work: "My manager is Priya" | The same way | In the prompt of every session |
+| Episode | A one-line record of a run: the date, what you asked, how it ended | Written automatically after each run | Searched on demand with `recall` |
+
+```sh
+anton run "From now on write dates like 3 Dec 2026, and note that my manager is Priya."
+anton memory                       # see what is remembered
+anton memory add "I work in Pacific time" --key timezone
+anton memory forget f353c40d       # remove one, by id
+anton memory --episodes            # include the records of past runs
+```
+
+- **Saving reports what it did.** `remember` returns `add`, `update` or `skip`. A memory with the same `key` replaces the earlier value, and the old value stays on file as history. Saying the same thing twice is skipped.
+- **A budget, not a dump.** At most `memory_budget_tokens` of memory goes into the prompt: procedures first, then the newest facts. What does not fit is left out with a count, and stays reachable through `recall`.
+- **No match returns nothing.** `recall` matches words (with simple stemming), not meaning. An unrelated question retrieves nothing instead of the least-bad memory. `recall` can also list the most recent runs when you do not know how one was worded.
+- **Forgetting is real.** `anton memory forget` removes the line from the file. Set `memory = false` to turn memory off.
+
+## Keeping the context small
+
+A model only knows what is in its context, and it gets worse and dearer as that fills with bulk. Anton decides what goes in.
+
+| Job | What Anton does |
+|---|---|
+| Keep bulk out | A tool result over `offload_chars` is saved to a scratchpad file. The agent sees the first lines and a reference, and reads the part it needs with `read_scratch`, by line range or by phrase. |
+| Do not repeat | A result identical to an earlier one becomes a one-line pointer to the first copy. |
+| Read in parts | `read_file` returns up to 500 lines or 40,000 characters and says how to get the rest. `search_files` finds the lines, and the files, worth opening. |
+| Offer the right tools | With more than `max_tools` tools, as several MCP servers can add, only the best matches for the task are offered. The built-in tools always are. |
+| Fit the prompt to a budget | The system prompt is built from named sections by priority. `anton context "task"` prints each section's size and whether it was included, trimmed or dropped, without calling the model. |
+| Shorten a long conversation | Past `compact_at_tokens`, the older history is replaced by a summary. The latest two exchanges are kept word for word, and the full transcript is archived. This happens between runs and, on a long task, part-way through one. |
+| Keep task state | `save_note` records the plan and findings of a long task. Notes are carried across summarising unchanged. |
+
+```text
+$ anton context "Compare our vendor contracts"
+System prompt sections:
+  included    132  Instructions
+  included      9  Date
+  included     19  Workspace
+  included    113  Delegation
+  included    115  Long-term memory
+  included     91  Skills
+Tools: 12 of 12 offered, about 1,044 tokens
+Total before the conversation: about 1,524 tokens
+```
+
+Results are changed only on their way into the history. What is already recorded is never rewritten, so the prefix the provider caches stays valid from one step to the next.
+
+## Sub-agents
+
+For research that means reading a lot, Anton can hand a self-contained task to a sub-agent with `delegate`. The sub-agent starts with an empty context, has only tools that never ask (listing, reading, searching, and MCP tools you allowlisted), works to its own step limit, and returns only its findings. The reading it did stays out of the main conversation.
+
+```text
+$ anton run "For each of our four vendor contracts, find the termination notice period. Use a sub-agent per contract."
+  → list_files(recursive=true)
+    ✓ 5 items
+  → delegate(task=Read the file contracts/acme-msa.txt in the works…)
+  → delegate(task=Read the file contracts/globex-msa.txt in the wor…)
+  → delegate(task=Read the file contracts/initech-msa.txt in the wo…)
+  → delegate(task=Read the file contracts/northwind-msa.txt in the …)
+    [sub 2] → read_file(path=contracts/globex-msa.txt)
+    [sub 2]   ✓ 32,365 chars
+    [sub 3] → read_file(path=contracts/initech-msa.txt)
+    ...
+```
+
+- **Side by side.** Sub-agents asked for in the same step run concurrently. Everything else runs in order, because an approval question can only be asked one at a time.
+- **Read-only by construction.** A sub-agent is given no tool that needs approval, so it cannot write files, save memories or start sub-agents of its own.
+- **Bounded.** `subagent_max_steps` limits each one and `max_subagents` limits how many a task may start. One that runs out of steps says so in its reply.
+- **Counted.** Their tokens are included in the run's usage line. `subagent_model` can name a smaller, cheaper model for them.
+
+Sub-agents cost tokens: each one pays for its own reading. They are worth it when the reading is large and the answer is small. Set `subagents = false` to turn them off.
+
 ## Teach a skill
 
 Create `skills/<skill-name>/SKILL.md` next to `anton.toml`:
@@ -201,25 +278,31 @@ A skill of your own with the same name as a built-in one replaces it. Skills gui
 ## How it works
 
 ```text
-task + session history + selected skill
-                 ↓
-        Anthropic Messages API  ←──────────────┐
-                 ↓ tool calls                  │
-     schema validation → approval              │ tool results
-                 ↓                             │
-   workspace tools / MCP server tools ─────────┘
-                 ↓ no more tool calls
-            final answer
+instructions + date + memory + skills      task + session history
+        (built to a budget)                         │
+                 └──────────────┬───────────────────┘
+                                ↓
+                    Anthropic Messages API  ←────────────────────┐
+                                ↓ tool calls                     │
+                  schema validation → approval                   │
+                                ↓                                │ results, deduped,
+   workspace tools / MCP tools / memory / sub-agents             │ bulk moved to
+                                ↓                                │ the scratchpad
+                           result gate  ─────────────────────────┘
+                                ↓ no more tool calls
+                           final answer → session saved, run recorded in memory
 ```
 
 | File | Owns |
 |---|---|
-| `agent.py` | The loop, the system prompt, stop handling, usage totals, history summarising |
+| `agent.py` | The loop, the system prompt, stop handling, usage totals, history summarising, sub-agents |
+| `memory.py` | The long-term memory store and the `remember` and `recall` tools |
+| `context.py` | The budgeted prompt builder, the scratchpad, the result gate and tool selection |
 | `tools.py` | The tool registry, validation, approval, and the six workspace tools |
 | `mcp.py` | Connecting to servers, naming and registering their tools, flattening results |
 | `auth.py` | OAuth sign-in for remote servers, the redirect listener, and token storage in the keychain |
 | `skills.py` | Loading built-in and user skills |
-| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `run` and `chat` commands |
+| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `run` and `chat` commands |
 
 Design points:
 
@@ -227,7 +310,8 @@ Design points:
 - **Progress is saved after every step.** An interrupted run keeps what it did. A history that ends on tool calls with no results is repaired on the next run by appending "interrupted" results, so the record stays append-only.
 - **Early stops are answers, not crashes.** A reply cut off at the output limit, a refusal or a full context each end the run with a plain explanation and a distinct exit status.
 - **The prompt prefix is cached.** The system prompt carries the date at day precision and the tools are sent in a fixed order, so each step reuses the cached prefix of the one before.
-- **Long sessions are summarised.** When a session's context passes `compact_at_tokens`, the history is replaced by a summary and the full transcript is kept beside it. `--compact` does it on demand.
+- **Long sessions are summarised.** When a session's context passes `compact_at_tokens`, the older history is replaced by a summary, the latest exchanges are kept, and the full transcript is archived beside it. `--compact` does it on demand.
+- **The prompt is built once per session.** A memory saved part-way through a chat takes effect from the next session, so the cached prefix is not thrown away mid-conversation.
 - **MCP results are sent as text.** The model reads a tool's text output, not the protocol envelope around it.
 
 ## Settings
@@ -243,15 +327,19 @@ Design points:
 | `max_tokens` | The longest single reply |
 | `auto_approve_tools` | Tools that run without asking |
 | `compact_at_tokens` | Summarise a session's history past this size |
+| `memory`, `memory_budget_tokens`, `record_episodes` | Long-term memory on or off, how much of it goes in the prompt, and whether each run leaves a record |
+| `offload_chars` | A tool result longer than this goes to the scratchpad |
+| `max_tools` | Offer only the best-matching tools when there are more than this |
+| `subagents`, `subagent_model`, `subagent_max_steps`, `max_subagents` | Sub-agents on or off, their model, and their limits |
 | `token_store` | Where OAuth tokens are kept: `keychain` (the default) or `file` |
 | `[pricing]` | Prices per million tokens, used only to print what a run cost |
 | `[mcp_servers.*]` | One block per MCP server |
 
 ## Privacy and limits
 
-Workspace text, the selected skill, the conversation history and tool results are sent to the model you configure. Sessions are plain text in `.anton/sessions/`, readable only by you and ignored by Git; delete a file to forget it. Keep secrets out of the workspace.
+Workspace text, the selected skill, the conversation history and tool results are sent to the model you configure. Sessions, long-term memory and the scratchpad are plain text under `.anton/`, readable only by you and ignored by Git; delete a session file to forget it, and use `anton memory forget` for a memory. Each run adds a one-line record to memory unless `record_episodes` is off. Keep secrets out of the workspace.
 
-The workspace check stops path traversal, symlink escapes and hidden files for the built-in tools. It is not an operating system sandbox. There is no shell tool. Files over 5 MB are not opened, one read returns at most 100 KB, and a tool result is cut at 24,000 characters. A tool call times out after 60 seconds. Run one writer per session at a time.
+The workspace check stops path traversal, symlink escapes and hidden files for the built-in tools. It is not an operating system sandbox. There is no shell tool. Files over 5 MB are not opened, one read returns at most 40,000 characters, and a larger tool result is moved to the scratchpad. Memory search and tool selection match words, not meaning, so they find what shares vocabulary with the question. A tool call times out after 60 seconds. Run one writer per session at a time.
 
 Prompt-injection resistance is best effort: text in a document can try to steer the model. Approvals are the gate that holds, so allowlist only what you would let a stranger's document trigger.
 
@@ -263,7 +351,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising, the command line, a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another, and the OAuth sign-in, reuse, renewal and sign-out against a local authorization server. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 

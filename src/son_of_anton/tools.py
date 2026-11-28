@@ -7,7 +7,8 @@ from pathlib import Path
 
 from jsonschema import validate
 
-MAX_CHARS = 100_000  # the most text one tool call returns or writes
+MAX_CHARS = 100_000  # the most text one write may contain
+READ_CHARS = 40_000  # the most text one read returns, about 10,000 tokens
 MAX_FILE_BYTES = 5_000_000  # larger files are not opened at all
 
 
@@ -119,9 +120,9 @@ def local_tools(registry, workspace):
         lines = read_text(safe(args["path"])).splitlines()
         first = max(args.get("start_line", 1), 1)
         chunk, size = [], 0
-        for line in lines[first - 1 : first - 1 + args.get("max_lines", 2000)]:
+        for line in lines[first - 1 : first - 1 + args.get("max_lines", 500)]:
             size += len(line) + 1
-            if size > MAX_CHARS:
+            if size > READ_CHARS and chunk:
                 break
             chunk.append(line)
         last = first + len(chunk) - 1
@@ -133,6 +134,8 @@ def local_tools(registry, workspace):
         query = args["query"] if args.get("regex") else re.escape(args["query"])
         pattern, matches = re.compile(query, flags), []
         for path in visible_files(safe(args.get("path", "."))):
+            if pattern.search(str(path.relative_to(root))):
+                matches.append(f"{path.relative_to(root)}: (the file name matches)")
             try:
                 text = read_text(path)
             except Exception:  # noqa: BLE001, S112 - unreadable files are skipped, not fatal
@@ -188,7 +191,8 @@ def local_tools(registry, workspace):
     ))
     registry.add(Tool(
         "search_files",
-        "Find lines containing a phrase across workspace files. Returns path:line: text. "
+        "Find lines containing a phrase across workspace files, and files whose name contains it. "
+        "Returns path:line: text. "
         "Use this before reading whole files.",
         object_schema(
             {"query": string, "path": string, "regex": boolean, "case_sensitive": boolean}, ["query"]
@@ -219,4 +223,4 @@ def local_tools(registry, workspace):
 
 def encode_result(value):
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    return text if len(text) <= 24000 else text[:24000] + " [truncated]"
+    return text if len(text) <= 400_000 else text[:400_000] + " [truncated]"
