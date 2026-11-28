@@ -1,8 +1,8 @@
 # Son of Anton
 
-A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, and can hand research to sub-agents.
+A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read your Gmail, Calendar and Drive without being able to change them.
 
-It is a command-line program in about 1,900 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
+It is a command-line program in about 2,300 lines of Python. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
 
 ## Start in five minutes
 
@@ -176,6 +176,65 @@ anton logout hosted    # removes the stored sign-in
 
 Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
 
+## Google: Gmail, Calendar and Drive, read-only
+
+Anton can read your Gmail, Google Calendar and Google Drive. It cannot send, change or delete anything in them.
+
+```sh
+anton login google
+anton run "What meetings do I have tomorrow, and is there any unread mail from the people in them?"
+anton run "Find the latest pricing deck in Drive and summarise what changed" 
+```
+
+| Tool | What it reads |
+|---|---|
+| `gmail_search` | Messages matching a Gmail search such as `from:priya newer_than:7d` or `is:unread`: sender, subject, date, snippet |
+| `gmail_read`, `gmail_thread` | One message, or a whole conversation: headers, body text, attachment names |
+| `calendar_events`, `calendar_list` | Events in a date range, in time order, with attendees and meeting links; your calendars |
+| `drive_search` | Files by words in the name or content, or the most recently changed |
+| `drive_read` | Docs and Slides as text, Sheets as CSV, text files and PDFs, in parts for long files |
+
+These tools never ask for approval, since they only read, so they also work in scheduled runs and for sub-agents.
+
+### Why it can only read
+
+Each of these holds without the others:
+
+1. **The permission itself is read-only.** Sign-in asks Google for `gmail.readonly`, `calendar.readonly` and `drive.readonly` and nothing else. Google rejects any write made with that token, whatever software sends it.
+2. **A broader token is refused.** If Google ever returns a token with any other permission, Anton discards it without storing it. The same check runs each time the token is renewed.
+3. **The code can only send reads.** Every call to a Google data API goes through one function that sends `GET`, and only to `gmail.googleapis.com` and `www.googleapis.com`.
+4. **There is nothing to call.** No tool for sending, changing or deleting exists.
+
+### Set it up once
+
+Google requires you to use your own OAuth client, so the access is to your project and no one else's.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project.
+2. Under **APIs & Services → Library**, enable the **Gmail API**, the **Google Calendar API** and the **Google Drive API**.
+3. Under **APIs & Services → OAuth consent screen**, set the app up. Choose **Internal** if this is a Google Workspace account you administer; otherwise choose **External** and add your own address as a test user.
+4. Under **APIs & Services → Credentials**, create an **OAuth client ID** of type **Desktop app**, and download its JSON file.
+5. Save the file next to `anton.toml` as `google_client.json`, and add to `anton.toml`:
+
+   ```toml
+   [google]
+   credentials_file = "google_client.json"
+   services = ["gmail", "calendar", "drive"]   # leave out what you do not want
+   ```
+
+6. Sign in. Your browser opens Google's consent page, which lists the three "view" permissions:
+
+   ```sh
+   anton login google
+   anton doctor          # shows: ok   google     signed in, read-only: gmail, calendar, drive
+   ```
+
+- **Where the sign-in lives.** The tokens go in your system keychain and are renewed without a browser. `anton logout google` revokes the access at Google and removes them.
+- **Seven-day expiry in testing.** For an External app left in "Testing", Google expires the sign-in after seven days. Publish the app (it stays unverified, which is fine for your own use) or use Internal to avoid signing in weekly.
+- **Unattended runs never open a browser.** If the sign-in has lapsed, the run continues without Google and says so.
+- **Fewer services.** Unticking a permission on Google's page, or leaving a service out of `services`, simply leaves those tools out.
+
+What Anton reads from Google is sent to the model, like any other tool result. Mail and documents can contain text written to steer an AI; Anton treats them as data, and the approval gate on every action that changes something is what holds. Be careful what you allowlist once your inbox is connected.
+
 ## Memory
 
 Anton remembers across sessions, in a file you can read and edit: `.anton/memory.jsonl`.
@@ -301,6 +360,7 @@ instructions + date + memory + skills      task + session history
 | `tools.py` | The tool registry, validation, approval, and the six workspace tools |
 | `mcp.py` | Connecting to servers, naming and registering their tools, flattening results |
 | `auth.py` | OAuth sign-in for remote servers, the redirect listener, and token storage in the keychain |
+| `google.py` | Read-only sign-in to Google and the Gmail, Calendar and Drive read tools |
 | `skills.py` | Loading built-in and user skills |
 | `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `run` and `chat` commands |
 
@@ -332,6 +392,7 @@ Design points:
 | `max_tools` | Offer only the best-matching tools when there are more than this |
 | `subagents`, `subagent_model`, `subagent_max_steps`, `max_subagents` | Sub-agents on or off, their model, and their limits |
 | `token_store` | Where OAuth tokens are kept: `keychain` (the default) or `file` |
+| `[google]` | Read-only Gmail, Calendar and Drive: the OAuth client and which services |
 | `[pricing]` | Prices per million tokens, used only to print what a run cost |
 | `[mcp_servers.*]` | One block per MCP server |
 
@@ -351,7 +412,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 

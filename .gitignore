@@ -8,3 +8,5 @@ anton.toml
 .anton/
 workspace/
 dist/
+google_client.json
+client_secret*.json
