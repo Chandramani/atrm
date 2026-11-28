@@ -1,0 +1,18 @@
+# Copy to anton.toml. Export ANTHROPIC_API_KEY in your shell.
+model = "claude-sonnet-4-5"
+workspace = "workspace"
+skills_dir = "skills"
+max_steps = 20
+
+# Local MCP servers are trusted programs: review them before enabling.
+# [mcp_servers.notes]
+# transport = "stdio"
+# command = "python"
+# args = ["examples/notes_server.py"]
+# auto_approve_tools = ["list_notes"]
+
+# [mcp_servers.remote]
+# transport = "http"
+# url = "https://your-server.example/mcp"
+# headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
+# auto_approve_tools = []
