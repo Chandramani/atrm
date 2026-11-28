@@ -22,6 +22,7 @@ from pathlib import Path
 import anthropic
 from ag_ui.core import (
     Interrupt,
+    MessagesSnapshotEvent,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedEvent,
@@ -241,6 +242,56 @@ class Thread:
                 self.task.cancel()  # the page went away mid-task; finished steps are already saved
 
 
+def as_shown(history, thread_id):
+    """A saved conversation as the messages a chat shows: what was asked, what was said, each tool
+    call with its result. Thinking is left out, and so is the bookkeeping around summaries."""
+    shown, answered = [], set()
+    for message in history:
+        if message["role"] == "user" and isinstance(message["content"], list):
+            answered.update(block.get("tool_use_id") for block in message["content"] if block.get("type") == "tool_result")
+    for index, message in enumerate(history):
+        content, base = message["content"], f"{thread_id}-{index}"
+        if isinstance(content, str):
+            if content.startswith("Continue the task you were given:") or content == "Understood. I will continue from that summary.":
+                continue
+            if content.startswith("Summary of our earlier conversation"):
+                shown.append({"id": base, "role": "assistant", "content": "*Earlier messages were summarised to save space.*\n\n"
+                              + content.split("\n\n", 1)[-1]})
+            else:
+                shown.append({"id": base, "role": message["role"], "content": content})
+            continue
+        if message["role"] == "assistant":
+            text = "\n".join(block["text"] for block in content if block.get("type") == "text")
+            calls = [block for block in content if block.get("type") == "tool_use"]
+            entry = {"id": base, "role": "assistant", "content": text}
+            if calls:
+                entry["tool_calls"] = [{"id": call["id"], "type": "function", "function": {
+                    "name": call["name"], "arguments": json.dumps(call["input"], ensure_ascii=False)}} for call in calls]
+            if text or calls:
+                shown.append(entry)
+            for call in calls:  # a call that never got a result was cut off before it ran
+                if call["id"] not in answered:
+                    shown.append({"id": f"{base}-{call['id']}", "role": "tool", "tool_call_id": call["id"],
+                                  "content": json.dumps({"error": "Interrupted before this ran."})})
+        else:
+            for number, block in enumerate(content):
+                if block.get("type") == "tool_result":
+                    result = block.get("content")
+                    shown.append({"id": f"{base}-{number}", "role": "tool", "tool_call_id": block["tool_use_id"],
+                                  "content": result if isinstance(result, str) else json.dumps(result)})
+    return shown
+
+
+def title_of(history):
+    """A conversation's name in the list: the first thing that was asked."""
+    for message in history:
+        content = message["content"]
+        if message["role"] == "user" and isinstance(content, str) and not content.startswith(
+                ("Summary of our earlier conversation", "Continue the task you were given:")):
+            return cli.brief(content, 70)
+    return "Conversation"
+
+
 def task_from(run_input):
     """The text of the newest user message in a run request."""
     for message in reversed(run_input.messages):
@@ -324,6 +375,86 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             body = failed(str(error) or type(error).__name__)
         return cors(StreamingResponse(body, media_type=encoder.get_content_type(),
                                       headers={"cache-control": "no-store"}), request)
+
+    sessions = base / ".anton" / "sessions"
+
+    def session_file(thread_id):
+        return sessions / f"ui-{re.sub(r'[^a-zA-Z0-9_-]', '', thread_id)[:40] or 'session'}.json"
+
+    async def connect(request):
+        """Replay a saved conversation to a page that has just opened it."""
+        if request.method == "OPTIONS":
+            return cors(Response(status_code=204), request)
+        if not allowed(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        run_input = RunAgentInput.model_validate(await request.json())
+        encoder = EventEncoder(accept=request.headers.get("accept"))
+        thread_id = run_input.thread_id
+        thread = threads.get(thread_id)
+        if thread and thread.waiting:
+            # The page that was showing an approval has gone, so the paused action is abandoned.
+            # Its call is left without a result, which is recorded as interrupted.
+            if thread.task:
+                thread.task.cancel()
+            thread.waiting.clear()
+            thread.queue = asyncio.Queue()
+        path = session_file(thread_id)
+        history, _ = cli.load_session(path)
+
+        async def replay():
+            yield encoder.encode(RunStartedEvent(thread_id=thread_id, run_id=run_input.run_id))
+            if history:
+                yield encoder.encode(MessagesSnapshotEvent(messages=as_shown(history, thread_id)))
+            yield encoder.encode(StateSnapshotEvent(snapshot={
+                "session": path.stem, "model": config["model"], "outside_content": cli.session_taint(path),
+                "private_data": bool(history), "tools": thread.tools if thread else {},
+                "usage": thread.usage if thread else {}}))
+            yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_input.run_id,
+                                                  outcome=RunFinishedSuccessOutcome(type="success")))
+
+        return cors(StreamingResponse(replay(), media_type=encoder.get_content_type(),
+                                      headers={"cache-control": "no-store"}), request)
+
+    async def conversations(request):
+        """The saved web conversations, newest first."""
+        if request.method == "OPTIONS":
+            return cors(Response(status_code=204), request)
+        if not allowed(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        found = []
+        for path in sessions.glob("ui-*.json") if sessions.is_dir() else []:
+            if "." in path.stem:  # an archived transcript, kept beside the session it came from
+                continue
+            history, _ = cli.load_session(path)
+            asked = sum(1 for m in history if m["role"] == "user" and isinstance(m["content"], str))
+            if history:
+                found.append({"thread": path.stem[3:], "title": title_of(history), "updated": path.stat().st_mtime,
+                              "messages": asked, "outside_content": bool(cli.session_taint(path))})
+        return cors(JSONResponse({"conversations": sorted(found, key=lambda c: -c["updated"])[:100]}), request)
+
+    async def forget(request):
+        """Delete a conversation: its transcript, archives, scratchpad and quarantined originals."""
+        import shutil
+
+        if request.method == "OPTIONS":
+            return cors(Response(status_code=204), request)
+        if not allowed(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        thread_id = request.path_params["thread"]
+        path = session_file(thread_id)
+        thread = threads.get(thread_id)
+        if thread and thread.busy():
+            return cors(JSONResponse({"error": "That conversation is in the middle of a task."}, status_code=400), request)
+        if thread:
+            await threads.pop(thread_id).close()
+        removed = False
+        for item in sessions.glob(f"{path.stem}*.json") if sessions.is_dir() else []:
+            if item.stem == path.stem or item.stem.startswith(path.stem + "."):
+                item.unlink()
+                removed = True
+        for folder in ("scratch", "quarantine"):
+            shutil.rmtree(base / ".anton" / folder / path.stem, ignore_errors=True)
+        return cors(JSONResponse({"removed": removed}), request)
 
     async def info(request):
         """What the side panel shows about the setup: tools, skills, memory and recent actions."""
@@ -462,6 +593,9 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             await thread.close()
 
     app = Starlette(routes=[Route("/agent", agent, methods=["POST", "OPTIONS"]),
+                            Route("/agent/connect", connect, methods=["POST", "OPTIONS"]),
+                            Route("/api/conversations", conversations, methods=["GET", "OPTIONS"]),
+                            Route("/api/conversations/{thread}", forget, methods=["DELETE", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
                             Route("/api/connections", connections, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/connections/test", test_connection, methods=["POST", "OPTIONS"]),

@@ -223,3 +223,75 @@ async def test_web_sessions_can_draw_results_and_the_page_loads_nothing_from_out
         await run(client, "t2", "hi")
         sent = plain.messages.create.await_args.kwargs
         assert "present" not in {tool["name"] for tool in sent["tools"]} and "openui-lang" not in sent["system"]
+
+
+async def connect(client, thread):
+    reply = await client.post("/agent/connect", json={"threadId": thread, "runId": "c1", "messages": [], "tools": [], "context": []})
+    assert reply.status_code == 200
+    return [json.loads(line[6:]) for line in reply.text.splitlines() if line.startswith("data: ")]
+
+
+async def test_a_saved_conversation_is_replayed_listed_and_can_be_deleted(project, monkeypatch):  # noqa: F811
+    model = fake_client(
+        response([text("Looking."), call("search_files", {"query": "Northwind"}, "c1")], "tool_use"),
+        response([text("The call is on Thursday.")]), response([text("Second chat.")]))
+    app = app_for(project, monkeypatch, model)
+    async with http(app) as client:
+        assert kinds(await connect(client, "fresh")) == ["RUN_STARTED", "STATE_SNAPSHOT", "RUN_FINISHED"]   # nothing saved yet
+        assert (await client.get("/api/conversations")).json() == {"conversations": []}
+        await run(client, "one", "When is the renewal call?")
+        await run(client, "two", "Hello there")
+
+        events = await connect(client, "one")
+        assert kinds(events) == ["RUN_STARTED", "MESSAGES_SNAPSHOT", "STATE_SNAPSHOT", "RUN_FINISHED"]
+        shown = events[1]["messages"]
+        assert [(m["role"], m.get("content", "")[:24]) for m in shown] == [
+            ("user", "When is the renewal call"), ("assistant", "Looking."), ("tool", '{"matches": ["notes/samp'),
+            ("assistant", "The call is on Thursday.")]
+        assert shown[1]["toolCalls"] == [{"id": "c1", "type": "function", "function": {
+            "name": "search_files", "arguments": '{"query": "Northwind"}'}}]
+        assert shown[2]["toolCallId"] == "c1" and len({m["id"] for m in shown}) == 4
+        state = events[2]["snapshot"]
+        assert state["session"] == "ui-one" and state["private_data"] is True and state["usage"]["steps"] == 2
+
+        listed = (await client.get("/api/conversations")).json()["conversations"]
+        assert [(c["thread"], c["title"], c["messages"]) for c in listed] == [
+            ("two", "Hello there", 1), ("one", "When is the renewal call?", 1)]
+
+    # A new server, as after a restart: the conversations are still there and one can be continued.
+    again = fake_client(response([text("Still Thursday.")]))
+    monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(again))
+    config, base = cli.load_config(project / "anton.toml")
+    async with http(create_app(config, base, token=TOKEN)) as client:
+        assert len((await connect(client, "one"))[1]["messages"]) == 4
+        await run(client, "one", "Are you sure?")
+        sent = again.messages.create.await_args.kwargs["messages"]
+        assert [m["content"] for m in sent if isinstance(m["content"], str)][:2] == ["When is the renewal call?", "Are you sure?"]
+        assert len((await connect(client, "one"))[1]["messages"]) == 6
+
+        assert (await client.delete("/api/conversations/one")).json() == {"removed": True}
+        assert not (project / ".anton/sessions/ui-one.json").exists()
+        assert [c["thread"] for c in (await client.get("/api/conversations")).json()["conversations"]] == ["two"]
+        assert (await client.delete("/api/conversations/one")).json() == {"removed": False}
+        assert kinds(await connect(client, "one")) == ["RUN_STARTED", "STATE_SNAPSHOT", "RUN_FINISHED"]
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://127.0.0.1:8765") as stranger:
+        assert (await stranger.get("/api/conversations")).status_code == 403
+        assert (await stranger.delete("/api/conversations/two")).status_code == 403
+        assert (await stranger.post("/agent/connect", json={"threadId": "two", "runId": "r"})).status_code == 403
+
+
+async def test_an_approval_left_unanswered_is_abandoned_when_the_page_returns(project, monkeypatch):  # noqa: F811
+    write = call("write_file", {"path": "x.md", "content": "y"}, "w1")
+    model = fake_client(response([write], "tool_use"), response([text("Fresh start.")]))
+    app = app_for(project, monkeypatch, model)
+    async with http(app) as client:
+        events = await run(client, "t", "Write it")
+        assert events[-1]["outcome"]["type"] == "interrupt"
+        replayed = await connect(client, "t")                       # the page reloads while the approval is open
+        shown = replayed[1]["messages"]
+        assert shown[-1]["role"] == "tool" and "Interrupted before this ran" in shown[-1]["content"]
+        assert not (project / "workspace/x.md").exists()
+        after = await run(client, "t", "Never mind, start over", run_id="r2")
+        assert kinds(after)[-1] == "RUN_FINISHED" and after[-1]["outcome"] == {"type": "success"}
+        sent = model.messages.create.await_args.kwargs["messages"]
+        assert sent[2]["content"][0]["content"] == "Interrupted before this ran. It did not complete."

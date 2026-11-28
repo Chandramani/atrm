@@ -108,7 +108,7 @@ async def test_progress_is_handed_over_after_every_step_and_events_are_reported(
     )
     agent = Agent(client, "test", registry_for(tmp_path), {}, on_event=lambda *event: events.append(event))
     run = await agent.run("Look", on_step=lambda messages, usage: saved.append(len(messages)))
-    assert saved == [3, 5]
+    assert saved == [2, 3, 4, 5]                              # before each step's tools run, and after
     assert [e[:2] for e in events] == [("call", "list_files"), ("result", "list_files"),
                                        ("call", "read_file"), ("result", "read_file")]
     assert "error" in events[3][2] and run.messages[4]["content"][0]["is_error"]

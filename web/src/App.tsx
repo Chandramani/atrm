@@ -20,15 +20,43 @@ const TOKEN = import.meta.env.DEV
   ? (import.meta.env.VITE_SOA_TOKEN ?? "")
   : (document.querySelector('meta[name="soa-token"]')?.getAttribute("content") ?? "");
 
-const agent = new HttpAgent({ url: `${SERVER}/agent`, headers: { "x-soa-token": TOKEN } });
+// When a chat opens, CopilotKit asks the agent for that thread's history. The plain HTTP agent
+// cannot answer; this one asks the server, which replays the saved conversation.
+class SoaAgent extends HttpAgent {
+  connect(input: Parameters<HttpAgent["run"]>[0]) {
+    return new HttpAgent({ url: `${this.url}/connect`, headers: this.headers }).run(input);
+  }
+
+  clone() {
+    return Object.setPrototypeOf(super.clone(), SoaAgent.prototype) as this;
+  }
+}
+
+const agent = new SoaAgent({ url: `${SERVER}/agent`, headers: { "x-soa-token": TOKEN } });
+
+// The conversation the page is showing is remembered, so a reload returns to it.
+const THREAD_KEY = "son-of-anton-thread";
+function rememberedThread(): string {
+  try {
+    const saved = window.localStorage.getItem(THREAD_KEY);
+    if (saved) return saved;
+  } catch { /* storage may be unavailable; a fresh conversation is fine */ }
+  return crypto.randomUUID();
+}
 
 export default function App() {
+  const [threadId, setThreadId] = useState(rememberedThread);
+  useEffect(() => {
+    try { window.localStorage.setItem(THREAD_KEY, threadId); } catch { /* not essential */ }
+  }, [threadId]);
   return (
     <CopilotKit agents__unsafe_dev_only={{ [AGENT]: agent }}>
-      <Workspace />
+      <Workspace threadId={threadId} openThread={setThreadId} />
     </CopilotKit>
   );
 }
+
+type Conversation = { thread: string; title: string; updated: number; messages: number; outside_content: boolean };
 
 type Info = {
   model?: string; workspace?: string; session?: string; google?: string[];
@@ -51,7 +79,7 @@ async function call(path: string, method = "GET", body?: unknown) {
   return data;
 }
 
-function Workspace() {
+function Workspace({ threadId, openThread }: { threadId: string; openThread: (id: string) => void }) {
   // Every tool call is drawn as a card that fits what the tool does.
   useDefaultRenderTool({ render: (props: any) => <ToolCard {...props} /> }, []);
 
@@ -82,7 +110,8 @@ function Workspace() {
   const [info, setInfo] = useState<Info>({});
   const [panel, setPanel] = useState(true);
   const [refresh, setRefresh] = useState(0);
-  const thread = encodeURIComponent((live as any).threadId ?? "");
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const thread = encodeURIComponent(threadId);
   const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length]);
 
   useEffect(() => {
@@ -90,8 +119,18 @@ function Workspace() {
     call(`/api/info?thread=${thread}`)
       .then((data) => { if (!cancelled) setInfo(data); })
       .catch(() => {});
+    call("/api/conversations")
+      .then((data) => { if (!cancelled) setConversations(data.conversations ?? []); })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [stamp, thread, refresh]);
+
+  const forget = (id: string) => {
+    if (!window.confirm("Delete this conversation? Its transcript will be removed from this machine.")) return;
+    call(`/api/conversations/${encodeURIComponent(id)}`, "DELETE")
+      .then(() => { if (id === threadId) openThread(crypto.randomUUID()); setRefresh((n) => n + 1); })
+      .catch((error) => window.alert(error instanceof Error ? error.message : String(error)));
+  };
 
   const usage = state.usage ?? {};
   return (
@@ -120,10 +159,12 @@ function Workspace() {
       </header>
       <div className="soa-main">
         <main className="soa-chat">
-          <CopilotChat agentId={AGENT} labels={{ chatInputPlaceholder: "Ask Son of Anton to do something…" }} />
+          <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
+                       labels={{ chatInputPlaceholder: "Ask Son of Anton to do something…" }} />
         </main>
         {panel ? (
-          <Panel info={info} session={state.session}
+          <Panel info={info} session={state.session} conversations={conversations} current={threadId}
+                 open={openThread} forget={forget}
                  call={(path, method, body) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body)}
                  onChange={() => setRefresh((n) => n + 1)} />
         ) : null}
@@ -134,12 +175,30 @@ function Workspace() {
   );
 }
 
-function Panel({ info, session, call, onChange }: {
+function Panel({ info, session, call, onChange, conversations, current, open, forget }: {
   info: Info; session?: string;
+  conversations: Conversation[]; current: string; open: (id: string) => void; forget: (id: string) => void;
   call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
 }) {
   return (
     <aside className="soa-panel">
+      <section>
+        <h3>Conversations</h3>
+        <button className="soa-button soa-add" onClick={() => open(crypto.randomUUID())}>New conversation</button>
+        {conversations.map((c) => (
+          <div key={c.thread} className={`soa-chat-row ${c.thread === current ? "soa-chat-current" : ""}`}>
+            <button className="soa-chat-open" onClick={() => open(c.thread)} title={c.title}>
+              <span className="soa-chat-title">{c.title}</span>
+              <span className="soa-muted">
+                {new Date(c.updated * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                {" · "}{c.messages} {c.messages === 1 ? "message" : "messages"}{c.outside_content ? " · outside content" : ""}
+              </span>
+            </button>
+            <button className="soa-link soa-link-bad" title="Delete this conversation" onClick={() => forget(c.thread)}>×</button>
+          </div>
+        ))}
+        {conversations.length === 0 ? <div className="soa-muted">Your conversations will be listed here.</div> : null}
+      </section>
       <section>
         <h3>Session</h3>
         <div className="soa-row"><span>Name</span><code>{session ?? info.session ?? "not started"}</code></div>

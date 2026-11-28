@@ -409,6 +409,8 @@ class Agent:
                 self.observe({"type": "text", "text": text, "final": True})
                 return Run(text, messages, status, step, usage)
             messages.append({"role": "assistant", "content": blocks})
+            if on_step:
+                on_step(messages, usage)  # save before acting: a run stopped at an approval keeps the request
             if text.strip():
                 self.observe({"type": "text", "text": text, "final": False})
             # Sub-agents asked for in the same step run side by side; everything else runs in

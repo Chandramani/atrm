@@ -548,8 +548,13 @@ class Live:
                                           self.scratchpad.notes(), usage=spent)
             self.context_tokens = 0
             self.save()
-        result = await self.agent.run(task, self.messages, skill,
-                                      on_step=lambda history, usage: self.save(history, usage.context_tokens))
+        try:
+            result = await self.agent.run(task, self.messages, skill,
+                                          on_step=lambda history, usage: self.save(history, usage.context_tokens))
+        except BaseException:
+            # Stopped part-way: carry on from what was saved, not from before the task began.
+            self.messages, self.context_tokens = load_session(self.state)
+            raise
         result.usage.absorb(spent)
         self.messages, self.context_tokens = result.messages, result.usage.context_tokens
         self.save()

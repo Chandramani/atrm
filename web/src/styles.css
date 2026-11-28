@@ -76,6 +76,10 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 
 .soa-sub { margin-left: 22px; padding-left: 10px; border-left: 2px solid var(--soa-info-bg); position: relative; }
 .soa-sub-tag { font-size: 10.5px; color: var(--soa-info-ink); letter-spacing: .04em; text-transform: uppercase; }
+.soa-chat-row { display: flex; align-items: center; gap: 4px; border-radius: 8px; padding: 2px 4px; margin-top: 4px; }
+.soa-chat-current { background: var(--soa-code); }
+.soa-chat-open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 3px 2px; font: inherit; color: var(--soa-ink); cursor: pointer; display: flex; flex-direction: column; }
+.soa-chat-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .soa-conn { padding: 6px 0; border-top: 1px dashed var(--soa-line); font-size: 12.5px; }
 .soa-conn:first-of-type { border-top: 0; }
 .soa-conn-top { display: flex; align-items: center; gap: 6px; }
@@ -84,7 +88,7 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 .soa-conn-message { font-size: 12px; margin-top: 6px; color: var(--soa-ink); }
 .soa-dot-idle { background: var(--soa-muted); }
 .soa-link-bad { color: var(--soa-bad-ink); }
-.soa-add { margin-top: 8px; width: 100%; }
+.soa-add { margin-top: 4px; width: 100%; }
 .soa-form { margin-top: 8px; padding: 10px; border: 1px solid var(--soa-line); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
 .soa-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--soa-muted); }
 .soa-form input:not([type=checkbox]), .soa-form select, .soa-form textarea { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 7px;

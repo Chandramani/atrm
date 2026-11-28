@@ -200,6 +200,6 @@ async def test_a_long_task_is_summarised_part_way_and_carries_on(tmp_path):
                   on_compact=lambda history: archived.append(len(history)))
     run = await agent.run("Compare the contracts", on_step=lambda messages, usage: saved.append(len(messages)))
     assert run.answer == "Done after the summary." and run.status == "done"
-    assert archived == [3] and saved == [3, 3]
+    assert archived == [3] and saved == [2, 3, 3]
     assert [m["role"] for m in run.messages] == ["user", "assistant", "user", "assistant"]
     assert run.usage.input_tokens == 5000 + 900 + 200
