@@ -60,7 +60,7 @@ The steps and the usage line go to stderr and the answer to stdout, so `anton ru
 
 `soa ui` opens Son of Anton in your browser: the same agent, sessions, memory and safeguards as the command line, with each tool call drawn as what it is.
 
-![The web interface asking for approval after reading a file from an outside folder](docs/web-ui.jpg)
+![A new chat in the web interface: conversations in a sidebar and four things to try](docs/web-ui-home.jpg)
 
 ```sh
 pip install -e '.[dev,ui]'
@@ -70,12 +70,14 @@ cd ~/anton && soa ui
 
 `OPENUI_TELEMETRY_DISABLED=1` turns off the usage report OpenUI's package otherwise sends when it is installed.
 
+- **A familiar layout.** Your conversations sit in a sidebar, grouped by how recent they are, with search and a New chat button. A new chat opens with four things to try. Memory, Connections, Activity and Settings open from the foot of the sidebar, and the bar above the conversation shows whether the session has read outside content, what it has used and the model. It is light by default, with dark in Settings.
 - **Tool calls as cards.** A file read shows the file, a search groups its matches by file, Gmail results look like an inbox, calendar results like an agenda, a memory save shows what was saved, and a sub-agent's steps sit indented under its brief. Content from outside is badged, and quarantined content shows the reader's summary with anything it tried to instruct called out.
 - **Approvals in the conversation.** An action that needs a yes or no appears as a card with its arguments and the reasons for asking, including where each address or link came from. Approve, allow for the session, or deny, and the task carries on.
 - **Results drawn, not just written.** When an answer has structure, such as a comparison, a brief or a table of findings, he draws it: a header, a table, a chart, follow-up suggestions. He writes the view in [OpenUI Lang](https://www.openui.com), a compact language for interfaces, and the page renders it from OpenUI's fixed component library. Short answers stay as text.
 - **Connections you manage in the page.** Add an MCP server by address or as a local program, test it, tick which of its tools only read, sign in through your browser if it needs it, and remove it. Saving writes to `anton.toml` (keeping its comments) and applies to the open conversation from your next message. A token you type is kept in the private `.env` file, never in the settings.
 - **Conversations that stay.** The page returns to the conversation you were in after a reload or a restart, lists your past conversations, and reopens any of them with its tool cards and drawn views. Each is a session file under `.anton/sessions/`, so `soa chat --session ui-<id>` continues one from the terminal. Deleting a conversation removes its transcript, scratchpad and quarantined originals.
-- **A side panel** with the session's safety state, what he remembers, the record of recent actions, and the tools and skills available.
+
+![The web interface asking for approval after reading a file from an outside folder](docs/web-ui.jpg)
 
 ![A contract comparison drawn as a table and chart](docs/web-ui-present.jpg)
 

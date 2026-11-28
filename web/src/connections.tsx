@@ -84,7 +84,7 @@ export function Connections({ connections, call, onChange }: {
 
   return (
     <section>
-      <h3>Connections</h3>
+      <h3>MCP servers</h3>
       {connections.length === 0 && !draft ? <div className="soa-muted">No MCP servers yet. Add one to give him more sources and actions.</div> : null}
       {connections.map((c) => (
         <div key={c.name} className="soa-conn">

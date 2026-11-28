@@ -2,37 +2,104 @@
   --soa-bg: #f6f7f9; --soa-surface: #ffffff; --soa-ink: #1a2230; --soa-muted: #667085; --soa-line: #e3e6ec;
   --soa-accent: #2f5bea; --soa-warn-bg: #fff4d6; --soa-warn-ink: #7a4d00; --soa-warn-line: #f0c869;
   --soa-ok-bg: #e3f6ea; --soa-ok-ink: #17603a; --soa-bad-bg: #fde8e6; --soa-bad-ink: #9a2a20; --soa-info-bg: #e6edff; --soa-info-ink: #24459c;
-  --soa-code: #f1f3f7;
+  --soa-code: #f1f3f7; --soa-hover: #eceef3; --soa-selected: #e2e7f5; --soa-violet: #6b3fc4; --soa-on-accent: #ffffff; --soa-chat-bg: #ffffff;
 }
-/* CopilotKit switches to dark with a `dark` class on an ancestor; main.tsx sets it from the system setting. */
+/* CopilotKit switches to dark with a `dark` class on an ancestor; main.tsx sets it from the choice in Settings. */
 .dark {
   --soa-bg: #12151b; --soa-surface: #1a1f28; --soa-ink: #e7eaf0; --soa-muted: #98a2b3; --soa-line: #2b3340;
   --soa-accent: #7b9cff; --soa-warn-bg: #3b2e0c; --soa-warn-ink: #f6d488; --soa-warn-line: #6b5415;
   --soa-ok-bg: #12301f; --soa-ok-ink: #8ddbab; --soa-bad-bg: #3a1917; --soa-bad-ink: #f3a39b; --soa-info-bg: #1b2647; --soa-info-ink: #a9bdff;
-  --soa-code: #232a36;
+  --soa-code: #232a36; --soa-hover: #1c222c; --soa-selected: #252d3d; --soa-violet: #c3a6ff; --soa-on-accent: #0f1630; --soa-chat-bg: oklch(0.145 0 0);
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
 .soa-header code, .soa-panel code, .soa-card code, .soa-approval code { background: var(--soa-code); color: var(--soa-ink); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 
-.soa-app { display: flex; flex-direction: column; height: 100%; }
-.soa-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px;
-  background: var(--soa-surface); border-bottom: 1px solid var(--soa-line); flex-wrap: wrap; }
-.soa-brand { font-weight: 650; font-size: 15px; letter-spacing: .01em; }
+.soa-app { display: flex; height: 100%; }
+.soa-centre { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--soa-chat-bg); }
+
+/* Left: new chat, search, and the conversations by how recent they are. */
+.soa-sidebar { width: 264px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 10px;
+  background: var(--soa-bg); border-right: 1px solid var(--soa-line); }
+.soa-app-wide .soa-sidebar { display: none; }
+.soa-brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 15px; letter-spacing: .01em; padding: 2px 4px 4px; }
+.soa-brand-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--soa-accent); color: var(--soa-on-accent); }
+.soa-new { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 9px 12px; border-radius: 10px; border: 0;
+  background: var(--soa-accent); color: var(--soa-on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+.soa-new:hover { filter: brightness(1.08); }
+.soa-search { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--soa-line);
+  background: var(--soa-surface); color: var(--soa-muted); }
+.soa-search:focus-within { border-color: var(--soa-accent); }
+.soa-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 13px; color: var(--soa-ink); }
+.soa-search input::placeholder { color: var(--soa-muted); }
+.soa-threads { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.soa-group-name { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--soa-muted); padding: 10px 8px 4px; }
+.soa-thread { display: flex; align-items: center; border-radius: 8px; }
+.soa-thread:hover { background: var(--soa-hover); }
+.soa-thread-current, .soa-thread-current:hover { background: var(--soa-selected); }
+.soa-thread-open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 7px 8px; font: inherit; font-size: 13.5px;
+  color: var(--soa-ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.soa-thread-current .soa-thread-open { font-weight: 600; }
+.soa-thread-forget { display: grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; border: 0; border-radius: 6px; background: none;
+  color: var(--soa-muted); cursor: pointer; opacity: 0; }
+.soa-thread:hover .soa-thread-forget, .soa-thread-forget:focus-visible { opacity: 1; }
+.soa-thread-forget:hover { color: var(--soa-bad-ink); background: var(--soa-bad-bg); }
+.soa-threads-empty { padding: 12px 8px; }
+.soa-sidebar-foot { border-top: 1px solid var(--soa-line); padding-top: 8px; display: flex; flex-direction: column; gap: 1px; }
+.soa-foot-link { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; font: inherit;
+  font-size: 13.5px; color: var(--soa-ink); cursor: pointer; text-align: left; }
+.soa-foot-link svg { color: var(--soa-muted); }
+.soa-foot-link:hover { background: var(--soa-hover); }
+.soa-foot-current, .soa-foot-current:hover { background: var(--soa-selected); }
+
+/* Centre: a slim bar, then the conversation. */
+.soa-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; min-height: 48px;
+  border-bottom: 1px solid var(--soa-line); flex-wrap: wrap; }
+.soa-header-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 160px; }
+.soa-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.soa-icon-button { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; border: 0; border-radius: 8px; background: none;
+  color: var(--soa-muted); cursor: pointer; }
+.soa-icon-button:hover { background: var(--soa-hover); color: var(--soa-ink); }
 .soa-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .soa-pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--soa-code); color: var(--soa-muted); white-space: nowrap; }
+.soa-pill:empty { display: none; }
 .soa-pill-ok { background: var(--soa-ok-bg); color: var(--soa-ok-ink); }
 .soa-pill-warn { background: var(--soa-warn-bg); color: var(--soa-warn-ink); }
 .soa-main { flex: 1; display: flex; min-height: 0; }
-.soa-chat { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--soa-bg); }
-.soa-chat > * { flex: 1; min-height: 0; }
-.soa-panel { width: 320px; flex-shrink: 0; overflow-y: auto; background: var(--soa-surface); border-left: 1px solid var(--soa-line); padding: 6px 14px 20px; }
+.soa-chat { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.soa-chat > :first-child { flex: 1; min-height: 0; }
+
+/* An empty conversation: a greeting and four things to try, above the message box. */
+.soa-hero { position: absolute; inset: 0 0 132px 0; overflow-y: auto; display: flex; padding: 24px 20px 8px; pointer-events: none; }
+.soa-hero-inner { margin: auto; width: 100%; max-width: 680px; text-align: center; pointer-events: auto; }
+.soa-hero-mark { display: inline-grid; place-items: center; width: 54px; height: 54px; border-radius: 16px; background: var(--soa-info-bg); color: var(--soa-accent); }
+.soa-hero h1 { margin: 16px 0 6px; font-size: 26px; font-weight: 650; letter-spacing: -.01em; }
+.soa-hero p { margin: 0 auto; max-width: 460px; color: var(--soa-muted); font-size: 14.5px; }
+.soa-starters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; text-align: left; }
+.soa-starter { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--soa-line);
+  background: var(--soa-surface); color: var(--soa-ink); font: inherit; text-align: left; cursor: pointer;
+  transition: border-color .12s, box-shadow .12s, transform .12s; }
+.soa-starter:hover { border-color: var(--soa-accent); box-shadow: 0 4px 14px rgba(20, 30, 60, .08); transform: translateY(-1px); }
+.soa-starter-label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.soa-starter-text { font-size: 13.5px; line-height: 1.45; }
+.soa-tone-blue { color: var(--soa-info-ink); } .soa-tone-green { color: var(--soa-ok-ink); }
+.soa-tone-amber { color: var(--soa-warn-ink); } .soa-tone-violet { color: var(--soa-violet); }
+@media (max-width: 620px) { .soa-starters { grid-template-columns: 1fr; } .soa-hero h1 { font-size: 22px; } }
+
+/* Right: details, opened from the links at the foot of the sidebar. */
+.soa-panel { width: 340px; flex-shrink: 0; overflow-y: auto; background: var(--soa-surface); border-left: 1px solid var(--soa-line); padding: 0 16px 20px; }
+.soa-panel-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 1;
+  background: var(--soa-surface); padding: 12px 0 8px; }
+.soa-panel-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
 .soa-panel section { padding: 10px 0; border-bottom: 1px solid var(--soa-line); }
 .soa-panel section:last-child { border-bottom: 0; }
 .soa-panel h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--soa-muted); }
+.soa-lead { margin-bottom: 10px; }
+.soa-theme { display: inline-flex; align-items: center; gap: 6px; }
 .soa-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; padding: 2px 0; }
-.soa-row > span:first-child { color: var(--soa-muted); }
+.soa-row > span:first-child { color: var(--soa-muted); flex-shrink: 0; }
+.soa-row > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .soa-row-bad { color: var(--soa-bad-ink); }
 .soa-muted { color: var(--soa-muted); font-size: 12px; }
 .soa-skill { padding: 3px 0; }
@@ -40,7 +107,15 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 .soa-action:first-of-type { border-top: 0; }
 .soa-action-refused code { background: var(--soa-bad-bg); color: var(--soa-bad-ink); }
 .soa-warning-line { font-size: 12px; color: var(--soa-warn-ink); }
-@media (max-width: 860px) { .soa-panel { display: none; } }
+@media (max-width: 980px) { .soa-panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 5; box-shadow: -8px 0 24px rgba(0, 0, 0, .12); } .soa-main { position: relative; } }
+.soa-sidebar-close { display: none; margin-left: auto; }
+@media (max-width: 720px) {
+  .soa-sidebar { position: absolute; left: 0; top: 0; bottom: 0; z-index: 40; width: min(300px, 86vw); box-shadow: 8px 0 24px rgba(0, 0, 0, .18); }
+  .soa-sidebar-close { display: grid; }
+  .soa-app { position: relative; } .soa-header-left { flex-basis: 100%; }
+  .soa-hero { bottom: 190px; }
+  .soa-panel { width: min(340px, 100vw); z-index: 30; }
+}
 
 .soa-card { color: var(--soa-ink); border: 1px solid var(--soa-line); border-radius: 10px; background: var(--soa-surface); margin: 6px 0; overflow: hidden; font-size: 13px; }
 .soa-card-bad { border-color: var(--soa-bad-ink); }
@@ -76,10 +151,6 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 
 .soa-sub { margin-left: 22px; padding-left: 10px; border-left: 2px solid var(--soa-info-bg); position: relative; }
 .soa-sub-tag { font-size: 10.5px; color: var(--soa-info-ink); letter-spacing: .04em; text-transform: uppercase; }
-.soa-chat-row { display: flex; align-items: center; gap: 4px; border-radius: 8px; padding: 2px 4px; margin-top: 4px; }
-.soa-chat-current { background: var(--soa-code); }
-.soa-chat-open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 3px 2px; font: inherit; color: var(--soa-ink); cursor: pointer; display: flex; flex-direction: column; }
-.soa-chat-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .soa-conn { padding: 6px 0; border-top: 1px dashed var(--soa-line); font-size: 12.5px; }
 .soa-conn:first-of-type { border-top: 0; }
 .soa-conn-top { display: flex; align-items: center; gap: 6px; }
@@ -111,5 +182,5 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 .soa-buttons { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .soa-button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--soa-line); background: var(--soa-surface); color: var(--soa-ink); cursor: pointer; }
 .soa-button:hover { border-color: var(--soa-accent); }
-.soa-primary { background: var(--soa-accent); border-color: var(--soa-accent); color: #fff; }
+.soa-primary { background: var(--soa-accent); border-color: var(--soa-accent); color: var(--soa-on-accent); }
 .soa-deny { color: var(--soa-bad-ink); }

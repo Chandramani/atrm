@@ -3,15 +3,15 @@ import {
   CopilotChat,
   CopilotKit,
   useAgent,
-  useConfigureSuggestions,
   useCopilotKit,
   useDefaultRenderTool,
   useInterrupt,
 } from "@copilotkit/react-core/v2";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 import { type Connection, Connections } from "./connections";
+import { applyTheme } from "./theme";
 
 const AGENT = "son-of-anton";
 const SERVER = import.meta.env.DEV ? (import.meta.env.VITE_SOA_URL ?? "http://127.0.0.1:8765") : "";
@@ -79,6 +79,58 @@ async function call(path: string, method = "GET", body?: unknown) {
   return data;
 }
 
+type View = "memory" | "connections" | "activity" | "settings";
+
+// Small line drawings, so the page needs no icon package.
+const PATHS: Record<string, ReactNode> = {
+  plus: <path d="M12 5v14M5 12h14" />,
+  search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  spark: <path d="M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5l5.6-1.9zM19 16l.7 2.1 2.1.7-2.1.7L19 21.6l-.7-2.1-2.1-.7 2.1-.7z" />,
+  memory: <><path d="M12 5a3 3 0 0 0-5.8 1A3.5 3.5 0 0 0 4 12a3.5 3.5 0 0 0 3 5.5 3 3 0 0 0 5 1.5z" /><path d="M12 5a3 3 0 0 1 5.8 1A3.5 3.5 0 0 1 20 12a3.5 3.5 0 0 1-3 5.5 3 3 0 0 1-5 1.5" /></>,
+  plug: <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" />,
+  activity: <path d="M3 12h4l3-8 4 16 3-8h4" />,
+  settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" /></>,
+  moon: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />,
+  brief: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /></>,
+  file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h6" /></>,
+  globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
+  calendar: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4" /></>,
+};
+function Icon({ name, size = 16 }: { name: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{PATHS[name]}</svg>
+  );
+}
+
+// What an empty conversation offers. Each starts a real task he can do out of the box.
+type Starter = { label: string; icon: string; tone: string; text: string };
+const STARTERS: Starter[] = [
+  { label: "Brief", icon: "brief", tone: "blue", text: "Prepare today's brief from my notes and what is due this week." },
+  { label: "Documents", icon: "file", tone: "green", text: "List the documents in my workspace and say in a line what each one is." },
+  { label: "Web", icon: "globe", tone: "amber", text: "Research what is new in AI agent memory this year and give me the key points with sources." },
+  { label: "Memory", icon: "memory", tone: "violet", text: "What do you remember about me and how I like things done?" },
+];
+const CALENDAR: Starter = { label: "Calendar", icon: "calendar", tone: "violet", text: "What do I have coming up this week, and what should I prepare for?" };
+
+// On a narrow screen the sidebar lies over the conversation, so it starts closed and closes after a choice.
+const narrow = () => window.matchMedia("(max-width: 720px)").matches;
+
+const THEME_KEY = "son-of-anton-theme";
+function useTheme(): [boolean, () => void] {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  const toggle = () => {
+    const next = !dark;
+    applyTheme(next);
+    try { window.localStorage.setItem(THEME_KEY, next ? "dark" : "light"); } catch { /* not essential */ }
+    setDark(next);
+  };
+  return [dark, toggle];
+}
+
 function Workspace({ threadId, openThread }: { threadId: string; openThread: (id: string) => void }) {
   // Every tool call is drawn as a card that fits what the tool does.
   useDefaultRenderTool({ render: (props: any) => <ToolCard {...props} /> }, []);
@@ -89,30 +141,22 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
     render: ({ interrupt, resolve }: any) => <Approval interrupt={interrupt} onAnswer={(payload) => resolve(payload)} />,
   });
 
-  useConfigureSuggestions({
-    suggestions: [
-      { title: "What's coming up?", message: "What do I have coming up this week?" },
-      { title: "Today's brief", message: "Prepare today's brief." },
-      { title: "Weekly review", message: "Review this week and propose next week's priorities." },
-      { title: "What do you know about me?", message: "What do you remember about me and how I like things done?" },
-    ],
-    available: "always",
-  });
-
   const { agent: live } = useAgent({ agentId: AGENT });
   const { copilotkit } = useCopilotKit();
   const state = (live.state ?? {}) as any;
-  // A follow-up chosen in a drawn interface is sent as an ordinary message from the user.
+  // A starter card, or a follow-up chosen in a drawn interface, is sent as an ordinary message.
   const ask = (text: string) => {
     live.addMessage({ id: crypto.randomUUID(), role: "user", content: text });
     void copilotkit.runAgent({ agent: live });
   };
   const [info, setInfo] = useState<Info>({});
-  const [panel, setPanel] = useState(true);
+  const [view, setView] = useState<View | null>(null);
+  const [sidebar, setSidebar] = useState(() => !narrow());
   const [refresh, setRefresh] = useState(0);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversations, setConversations] = useState<Conversation[] | null>(null);
+  const [dark, toggleTheme] = useTheme();
   const thread = encodeURIComponent(threadId);
-  const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length]);
+  const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length, live.messages.length > 0]);
 
   useEffect(() => {
     let cancelled = false;
@@ -121,7 +165,7 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
       .catch(() => {});
     call("/api/conversations")
       .then((data) => { if (!cancelled) setConversations(data.conversations ?? []); })
-      .catch(() => {});
+      .catch(() => { if (!cancelled) setConversations((known) => known ?? []); });
     return () => { cancelled = true; };
   }, [stamp, thread, refresh]);
 
@@ -132,42 +176,57 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
       .catch((error) => window.alert(error instanceof Error ? error.message : String(error)));
   };
 
+  const saved = conversations?.find((c) => c.thread === threadId);
+  // The greeting is for a conversation that has not started; a saved one is about to load its history.
+  const fresh = conversations !== null && !saved && live.messages.length === 0 && !live.isRunning;
+  const starters = info.google?.length ? [...STARTERS.slice(0, 3), CALENDAR] : STARTERS;
   const usage = state.usage ?? {};
   return (
     <ToolNotes.Provider value={state.tools ?? {}}>
     <Session.Provider value={{ outside: state.outside_content ?? null, ask }}>
-    <div className="soa-app">
-      <header className="soa-header">
-        <div className="soa-brand">Son of Anton</div>
-        <div className="soa-status">
-          {state.outside_content ? (
-            <span className="soa-pill soa-pill-warn" title="Allowlisted actions now ask before they run.">
-              Outside content read · {String(state.outside_content).split(",")[0]}
-            </span>
-          ) : (
-            <span className="soa-pill soa-pill-ok">Only your own data so far</span>
-          )}
-          {usage.steps ? (
-            <span className="soa-pill">
-              {usage.steps} steps · {Number(usage.input_tokens).toLocaleString()} in · {Number(usage.output_tokens).toLocaleString()} out
-              {usage.cost != null ? ` · $${Number(usage.cost).toFixed(3)}` : ""}
-            </span>
+    <div className={`soa-app ${sidebar ? "" : "soa-app-wide"}`}>
+      <Sidebar conversations={conversations ?? []} current={threadId} forget={forget} hide={() => setSidebar(false)}
+               open={(id) => { openThread(id); if (narrow()) setSidebar(false); }}
+               view={view} show={(next) => { setView(view === next ? null : next); if (narrow()) setSidebar(false); }} />
+      <div className="soa-centre">
+        <header className="soa-header">
+          <div className="soa-header-left">
+            <button className="soa-icon-button" title={sidebar ? "Hide the sidebar" : "Show the sidebar"}
+                    aria-label={sidebar ? "Hide the sidebar" : "Show the sidebar"} onClick={() => setSidebar(!sidebar)}>
+              <Icon name="menu" />
+            </button>
+            <div className="soa-title" title={saved?.title}>{saved?.title ?? "New chat"}</div>
+          </div>
+          <div className="soa-status">
+            {state.outside_content ? (
+              <span className="soa-pill soa-pill-warn" title="Allowlisted actions now ask before they run.">
+                Outside content read · {String(state.outside_content).split(",")[0]}
+              </span>
+            ) : (
+              <span className="soa-pill soa-pill-ok">Only your own data so far</span>
+            )}
+            {usage.steps ? (
+              <span className="soa-pill">
+                {usage.steps} steps · {Number(usage.input_tokens).toLocaleString()} in · {Number(usage.output_tokens).toLocaleString()} out
+                {usage.cost != null ? ` · $${Number(usage.cost).toFixed(3)}` : ""}
+              </span>
+            ) : null}
+            <span className="soa-pill">{state.model ?? info.model ?? ""}</span>
+          </div>
+        </header>
+        <div className="soa-main">
+          <main className={`soa-chat ${fresh ? "soa-chat-fresh" : ""}`}>
+            <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
+                         labels={{ chatInputPlaceholder: "Ask Son of Anton anything…" }} />
+            {fresh ? <Hero starters={starters} ask={ask} /> : null}
+          </main>
+          {view ? (
+            <Drawer view={view} close={() => setView(null)} info={info} session={state.session}
+                    dark={dark} toggleTheme={toggleTheme}
+                    call={(path, method, body) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body)}
+                    onChange={() => setRefresh((n) => n + 1)} />
           ) : null}
-          <span className="soa-pill">{state.model ?? info.model ?? ""}</span>
-          <button className="soa-button" onClick={() => setPanel(!panel)}>{panel ? "Hide panel" : "Show panel"}</button>
         </div>
-      </header>
-      <div className="soa-main">
-        <main className="soa-chat">
-          <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
-                       labels={{ chatInputPlaceholder: "Ask Son of Anton to do something…" }} />
-        </main>
-        {panel ? (
-          <Panel info={info} session={state.session} conversations={conversations} current={threadId}
-                 open={openThread} forget={forget}
-                 call={(path, method, body) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body)}
-                 onChange={() => setRefresh((n) => n + 1)} />
-        ) : null}
       </div>
     </div>
     </Session.Provider>
@@ -175,73 +234,171 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
   );
 }
 
-function Panel({ info, session, call, onChange, conversations, current, open, forget }: {
-  info: Info; session?: string;
-  conversations: Conversation[]; current: string; open: (id: string) => void; forget: (id: string) => void;
+function Hero({ starters, ask }: { starters: Starter[]; ask: (text: string) => void }) {
+  return (
+    <div className="soa-hero">
+      <div className="soa-hero-inner">
+        <div className="soa-hero-mark"><Icon name="spark" size={26} /></div>
+        <h1>How can I help you today?</h1>
+        <p>Ask about your notes, documents, mail and calendar, or have him look something up on the web.</p>
+        <div className="soa-starters">
+          {starters.map((s) => (
+            <button key={s.label} className="soa-starter" onClick={() => ask(s.text)}>
+              <span className={`soa-starter-label soa-tone-${s.tone}`}><Icon name={s.icon} size={14} />{s.label}</span>
+              <span className="soa-starter-text">{s.text}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const DAY = 24 * 60 * 60;
+function grouped(conversations: Conversation[]): [string, Conversation[]][] {
+  const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
+  const groups: [string, Conversation[]][] = [["Today", []], ["Last 7 days", []], ["Last 30 days", []], ["Older", []]];
+  for (const c of conversations) {
+    const slot = c.updated >= midnight ? 0 : c.updated >= midnight - 7 * DAY ? 1 : c.updated >= midnight - 30 * DAY ? 2 : 3;
+    groups[slot][1].push(c);
+  }
+  return groups.filter(([, items]) => items.length > 0);
+}
+
+function Sidebar({ conversations, current, open, forget, hide, view, show }: {
+  conversations: Conversation[]; current: string; open: (id: string) => void; forget: (id: string) => void; hide: () => void;
+  view: View | null; show: (view: View) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const groups = useMemo(() => {
+    const wanted = query.trim().toLowerCase();
+    return grouped(wanted ? conversations.filter((c) => c.title.toLowerCase().includes(wanted)) : conversations);
+  }, [conversations, query]);
+  const links: [View, string, string][] = [
+    ["memory", "memory", "Memory"], ["connections", "plug", "Connections"],
+    ["activity", "activity", "Activity"], ["settings", "settings", "Settings"],
+  ];
+  return (
+    <aside className="soa-sidebar">
+      <div className="soa-brand">
+        <span className="soa-brand-mark"><Icon name="spark" size={15} /></span>Son of Anton
+        <button className="soa-icon-button soa-sidebar-close" title="Hide the sidebar" aria-label="Hide the sidebar" onClick={hide}><Icon name="close" /></button>
+      </div>
+      <button className="soa-new" onClick={() => open(crypto.randomUUID())}><Icon name="plus" />New chat</button>
+      <label className="soa-search">
+        <Icon name="search" size={14} />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" />
+      </label>
+      <nav className="soa-threads">
+        {groups.map(([name, items]) => (
+          <div key={name}>
+            <div className="soa-group-name">{name}</div>
+            {items.map((c) => (
+              <div key={c.thread} className={`soa-thread ${c.thread === current ? "soa-thread-current" : ""}`}>
+                <button className="soa-thread-open" onClick={() => open(c.thread)}
+                        title={`${c.title}\n${new Date(c.updated * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.messages} ${c.messages === 1 ? "message" : "messages"}${c.outside_content ? " · read outside content" : ""}`}>
+                  {c.title}
+                </button>
+                <button className="soa-thread-forget" title="Delete this conversation" aria-label={`Delete the conversation ${c.title}`}
+                        onClick={() => forget(c.thread)}><Icon name="close" size={13} /></button>
+              </div>
+            ))}
+          </div>
+        ))}
+        {groups.length === 0 ? (
+          <div className="soa-muted soa-threads-empty">{query.trim() ? "No conversation matches that." : "Your conversations will be listed here."}</div>
+        ) : null}
+      </nav>
+      <div className="soa-sidebar-foot">
+        {links.map(([id, icon, label]) => (
+          <button key={id} className={`soa-foot-link ${view === id ? "soa-foot-current" : ""}`} onClick={() => show(id)}>
+            <Icon name={icon} />{label}
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+const TITLES: Record<View, string> = { memory: "Memory", connections: "Connections", activity: "Activity", settings: "Settings" };
+
+function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme }: {
+  view: View; close: () => void; info: Info; session?: string; dark: boolean; toggleTheme: () => void;
   call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
 }) {
   return (
     <aside className="soa-panel">
-      <section>
-        <h3>Conversations</h3>
-        <button className="soa-button soa-add" onClick={() => open(crypto.randomUUID())}>New conversation</button>
-        {conversations.map((c) => (
-          <div key={c.thread} className={`soa-chat-row ${c.thread === current ? "soa-chat-current" : ""}`}>
-            <button className="soa-chat-open" onClick={() => open(c.thread)} title={c.title}>
-              <span className="soa-chat-title">{c.title}</span>
-              <span className="soa-muted">
-                {new Date(c.updated * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-                {" · "}{c.messages} {c.messages === 1 ? "message" : "messages"}{c.outside_content ? " · outside content" : ""}
-              </span>
+      <div className="soa-panel-head">
+        <h2>{TITLES[view]}</h2>
+        <button className="soa-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
+      </div>
+      {view === "memory" ? (
+        <section>
+          <div className="soa-muted soa-lead">What he has been told to keep between conversations. He asks before saving anything.</div>
+          {info.memory?.length ? info.memory.map((m) => (
+            <div key={m.id} className="soa-memory"><span className="soa-chip">{m.kind}</span> {m.text}</div>
+          )) : <div className="soa-muted">Nothing remembered yet. Tell him a preference and he will ask to save it.</div>}
+        </section>
+      ) : null}
+      {view === "connections" ? (
+        <>
+          {info.google?.length ? (
+            <section>
+              <h3>Google, read-only</h3>
+              <div className="soa-chips">{info.google.map((g) => <span key={g} className="soa-chip">{g}</span>)}</div>
+            </section>
+          ) : null}
+          <Connections connections={info.connections ?? []} call={call} onChange={onChange} />
+        </>
+      ) : null}
+      {view === "activity" ? (
+        <section>
+          <div className="soa-muted soa-lead">Every action that could change or send something, and what was decided.</div>
+          {info.actions?.length ? info.actions.map((a, i) => (
+            <div key={i} className={`soa-action ${a.decision.startsWith("refused") ? "soa-action-refused" : ""}`}>
+              <div><code>{a.tool}</code> <span className="soa-muted">{a.decision}</span></div>
+              <div className="soa-muted">{a.time}{a.after_outside_content ? " · after outside content" : ""}</div>
+              {a.warnings.map((w, j) => <div key={j} className="soa-warning-line">{w}</div>)}
+            </div>
+          )) : <div className="soa-muted">No action has changed or sent anything yet.</div>}
+        </section>
+      ) : null}
+      {view === "settings" ? (
+        <>
+          <section>
+            <h3>Session</h3>
+            <div className="soa-row"><span>Name</span><code title={session ?? info.session}>{session ?? info.session ?? "not started"}</code></div>
+            <div className="soa-row"><span>Model</span><code>{info.model ?? ""}</code></div>
+            <div className="soa-row"><span>Workspace</span><code title={info.workspace}>{info.workspace?.split("/").slice(-2).join("/")}</code></div>
+            {info.mcp?.connected.length ? <div className="soa-row"><span>MCP servers</span><span>{info.mcp.connected.join(", ")}</span></div> : null}
+            {Object.entries(info.mcp?.failed ?? {}).map(([name, why]) => (
+              <div key={name} className="soa-row soa-row-bad"><span>{name}</span><span>{why}</span></div>
+            ))}
+          </section>
+          <section>
+            <h3>Appearance</h3>
+            <button className="soa-button soa-theme" onClick={toggleTheme}>
+              <Icon name={dark ? "sun" : "moon"} size={14} />{dark ? "Switch to light" : "Switch to dark"}
             </button>
-            <button className="soa-link soa-link-bad" title="Delete this conversation" onClick={() => forget(c.thread)}>×</button>
-          </div>
-        ))}
-        {conversations.length === 0 ? <div className="soa-muted">Your conversations will be listed here.</div> : null}
-      </section>
-      <section>
-        <h3>Session</h3>
-        <div className="soa-row"><span>Name</span><code>{session ?? info.session ?? "not started"}</code></div>
-        <div className="soa-row"><span>Workspace</span><code title={info.workspace}>{info.workspace?.split("/").slice(-2).join("/")}</code></div>
-        {info.google?.length ? <div className="soa-row"><span>Google, read-only</span><span>{info.google.join(", ")}</span></div> : null}
-        {info.mcp?.connected.length ? <div className="soa-row"><span>MCP servers</span><span>{info.mcp.connected.join(", ")}</span></div> : null}
-        {Object.entries(info.mcp?.failed ?? {}).map(([name, why]) => (
-          <div key={name} className="soa-row soa-row-bad"><span>{name}</span><span>{why}</span></div>
-        ))}
-      </section>
-      <Connections connections={info.connections ?? []} call={call} onChange={onChange} />
-      <section>
-        <h3>Memory</h3>
-        {info.memory?.length ? info.memory.map((m) => (
-          <div key={m.id} className="soa-memory"><span className="soa-chip">{m.kind}</span> {m.text}</div>
-        )) : <div className="soa-muted">Nothing remembered yet. Tell him a preference and he will ask to save it.</div>}
-      </section>
-      <section>
-        <h3>Recent actions</h3>
-        {info.actions?.length ? info.actions.map((a, i) => (
-          <div key={i} className={`soa-action ${a.decision.startsWith("refused") ? "soa-action-refused" : ""}`}>
-            <div><code>{a.tool}</code> <span className="soa-muted">{a.decision}</span></div>
-            <div className="soa-muted">{a.time}{a.after_outside_content ? " · after outside content" : ""}</div>
-            {a.warnings.map((w, j) => <div key={j} className="soa-warning-line">{w}</div>)}
-          </div>
-        )) : <div className="soa-muted">No action has changed or sent anything yet.</div>}
-      </section>
-      <section>
-        <h3>Tools</h3>
-        <div className="soa-chips">
-          {(info.tools ?? []).map((t) => (
-            <span key={t.name} className={`soa-chip ${t.asks ? "soa-chip-asks" : ""}`}
-                  title={[t.asks ? "asks before running" : "runs without asking", t.outside ? "returns outside content" : "", t.sends ? "can send data out" : ""].filter(Boolean).join(" · ")}>
-              {t.name}{t.asks ? " ·ask" : ""}{t.sends ? " ·send" : ""}
-            </span>
-          ))}
-        </div>
-        {!info.tools ? <div className="soa-muted">Send a message to start a session.</div> : null}
-      </section>
-      <section>
-        <h3>Skills</h3>
-        {(info.skills ?? []).map((s) => <div key={s.name} className="soa-skill"><code>{s.name}</code><div className="soa-muted">{s.description}</div></div>)}
-      </section>
+          </section>
+          <section>
+            <h3>Tools</h3>
+            <div className="soa-chips">
+              {(info.tools ?? []).map((t) => (
+                <span key={t.name} className={`soa-chip ${t.asks ? "soa-chip-asks" : ""}`}
+                      title={[t.asks ? "asks before running" : "runs without asking", t.outside ? "returns outside content" : "", t.sends ? "can send data out" : ""].filter(Boolean).join(" · ")}>
+                  {t.name}{t.asks ? " ·ask" : ""}{t.sends ? " ·send" : ""}
+                </span>
+              ))}
+            </div>
+            {!info.tools ? <div className="soa-muted">Send a message to start a session.</div> : null}
+          </section>
+          <section>
+            <h3>Skills</h3>
+            {(info.skills ?? []).map((s) => <div key={s.name} className="soa-skill"><code>{s.name}</code><div className="soa-muted">{s.description}</div></div>)}
+          </section>
+        </>
+      ) : null}
     </aside>
   );
 }

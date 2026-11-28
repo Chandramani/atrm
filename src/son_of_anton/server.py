@@ -155,10 +155,13 @@ class Thread:
         """Pause on an action that needs a person: end the run with an interrupt and wait."""
         from .agent import CURRENT_CALL
 
+        # The pause is not tied to the tool call in the protocol's own fields. A client that sees a
+        # "tool_call" interrupt takes the person's answer to be that call's result and then ignores
+        # the real one, so a refused action would be drawn as if it had run.
         interrupt = Interrupt(
-            id=str(uuid.uuid4()), reason="tool_call", tool_call_id=CURRENT_CALL.get(),
+            id=str(uuid.uuid4()), reason="approval",
             message=f"Son of Anton wants to run {name}.", response_schema=APPROVAL_SCHEMA,
-            metadata={"ag-ui:tool-execution": "server", "tool": name, "arguments": arguments,
+            metadata={"tool": name, "tool_call_id": CURRENT_CALL.get(), "arguments": arguments,
                       "reasons": reason.splitlines()})
         future = asyncio.get_running_loop().create_future()
         self.waiting[interrupt.id] = future
@@ -169,7 +172,7 @@ class Thread:
             self.waiting.pop(interrupt.id, None)
 
     def state(self):
-        """What the side panel shows: the session's safety state, its tools and what it has used."""
+        """What the bar above the conversation shows: the session's safety state, its tools and what it has used."""
         live, taint = self.live, self.live.taint
         return {"session": self.name, "model": live.config["model"],
                 "outside_content": taint.source, "private_data": taint.private,
@@ -457,7 +460,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         return cors(JSONResponse({"removed": removed}), request)
 
     async def info(request):
-        """What the side panel shows about the setup: tools, skills, memory and recent actions."""
+        """What the details drawer shows about the setup: tools, skills, memory and recent actions."""
         if request.method == "OPTIONS":
             return cors(Response(status_code=204), request)
         if not allowed(request):

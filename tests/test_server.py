@@ -88,10 +88,12 @@ async def test_an_action_pauses_for_approval_and_resumes_with_the_answer(project
         events = await run(client, "t", "Write today's brief")
         assert kinds(events)[-4:] == ["TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "RUN_FINISHED"]
         interrupt = events[-1]["outcome"]["interrupts"][0]
-        assert events[-1]["outcome"]["type"] == "interrupt" and interrupt["reason"] == "tool_call"
-        assert interrupt["toolCallId"] == "w1" and interrupt["message"] == "Son of Anton wants to run write_file."
+        # The pause names its tool call in its own details only: a client must not take the answer
+        # to be the call's result.
+        assert events[-1]["outcome"]["type"] == "interrupt" and interrupt["reason"] == "approval"
+        assert "toolCallId" not in interrupt and interrupt["metadata"]["tool_call_id"] == "w1"
+        assert interrupt["message"] == "Son of Anton wants to run write_file."
         assert interrupt["metadata"]["tool"] == "write_file" and interrupt["metadata"]["arguments"]["path"] == "briefs/today.md"
-        assert interrupt["metadata"]["ag-ui:tool-execution"] == "server"
         assert interrupt["responseSchema"]["required"] == ["approved"]
         assert not (project / "workspace/briefs/today.md").exists()         # nothing happens until the answer
 
