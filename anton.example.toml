@@ -16,7 +16,12 @@ auto_approve_tools = []            # for example ["write_file", "append_file"]
 allow_after_untrusted = []
 max_actions_after_untrusted = 5    # at most this many changing actions per task once outside content is read; 0 for no limit
 untrusted_paths = []               # workspace folders that hold outside content, for example ["downloads", "inbox"]
-quarantine_outside_content = false # true: a model with no tools reads outside content and passes on only facts
+
+# Quarantine: a model with no tools reads outside content and passes on only a summary and the
+# facts, so the agent that can act never sees the original. "auto" does this for what other
+# people wrote (mail bodies, MCP results, files in untrusted_paths) and, when nobody is there
+# to approve actions, for everything from outside. "all" always does it; "off" never.
+quarantine_outside_content = "auto"
 egress_max_chars = 300             # after outside content, a tool that can send asks before sending more than this
 
 # Summarise the history when a session's context passes this many tokens. The latest

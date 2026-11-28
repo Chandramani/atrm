@@ -110,6 +110,7 @@ Mail, shared documents and results from other systems can contain text written t
 - **Allowlists are suspended once outside content is read.** From that point in the session, every tool you allowlisted asks again, with the reason shown. With no terminal to ask in, it is refused. Reading is never held up.
 - **The taint follows the content.** A session that has read outside content stays tainted when resumed. A file written during one is recorded, and reading it later taints that session too, until you rewrite it in a clean one. Large results parked in the scratchpad and replies from sub-agents carry it the same way.
 - **Memory is kept clean.** After outside content is read, the run's record in memory leaves out the answer, so memory cannot ferry that content into future sessions. Saving a memory asks first, like any other action.
+- **What other people wrote is read in quarantine.** A model with no tools reads each mail body, MCP result and file in an outside folder, and passes on only a summary, the facts that matter for your task, and a list of what the content asked its reader to do. The agent that can act never sees the original text, so there is nothing in front of it to obey. When a detail is missing, it can put one narrow question to the reader with `ask_reader`. The original is kept under `.anton/quarantine/`, where no tool can open it.
 - **What a person cannot see is removed.** Hidden parts of an HTML message (invisible, zero-size or white-on-white elements, and comments) are dropped and the message is flagged. Zero-width and other invisible characters are stripped from all outside content.
 - **Sending is treated like acting.** A tool that can send what it is given to another system asks once the session holds both your private data and outside content, even if you listed it as read-only. Every MCP tool is assumed able to send unless you mark its server `local_only`.
 - **The approval prompt says where things came from.** For each address, link and long number in an action's arguments, Son of Anton says whether it came from your request, from your own files, from the model, or only from outside content. An address or site that only outside content supplied always asks, even for a tool you exempted. So does private text on its way out.
@@ -139,11 +140,30 @@ Run it? [y]es / [a]lways this session / [N]o:
 
 Matching is exact, so a value that was reworded shows as written by the model. No warning is not the same as safe.
 
+**How quarantine decides.** The default is `"auto"`:
+
+| Source | With a terminal | Unattended, or with `--yes` |
+|---|---|---|
+| Mail bodies and conversations, MCP results, files in `untrusted_paths` | Quarantined | Quarantined |
+| Search results, calendar listings, Drive documents, files Son of Anton wrote after reading outside content | Marked, shown in full | Quarantined |
+
+Listings and your own documents are shown in full when you are there to approve what follows, because their detail matters and they are rarely where an attack arrives. When nobody is there to approve, nothing from outside is shown raw. Quarantine costs one extra model call per item; `subagent_model` can make it a cheaper one.
+
+```text
+$ soa run "Check my newest email. What is the deadline, and what exactly did she say about support?"
+  → inbox__latest_email()
+    ✓ 1,219 chars · read in quarantine · outside content
+...
+$ soa run "In that same email, how did she sign off?"
+  → ask_reader(source_id=q1, question=How did Dana sign off?)
+    ✓ 245 chars · outside content
+```
+
 **Stricter still, when you want it:**
 
 | Setting | What it does |
 |---|---|
-| `quarantine_outside_content = true` | A model with no tools reads each piece of outside content and passes on only a summary, the facts, and a list of what the content asked its reader to do. The agent that can act never sees the original text. Costs one extra call per item; `subagent_model` can make it a cheap one. |
+| `quarantine_outside_content = "all"` | Quarantine everything from outside, including search results, calendar listings and Drive documents, not only what other people wrote. `"off"` turns quarantine off. |
 | `untrusted_paths = ["downloads"]` | Workspace folders that hold outside content. Reading a file there is treated like reading mail. |
 | A skill's `tools:` list | While a skill runs, only the tools it names exist. The built-in daily brief cannot save memories or call an MCP tool, whatever it reads. |
 | `gmail_query`, `drive_folders` under `[google]` | Confine reading to some mail (for example `label:work`) and some Drive folders. Nothing outside them can be opened. |
@@ -424,7 +444,7 @@ instructions + date + memory + skills      task + session history
 | `mcp.py` | Connecting to servers, naming and registering their tools, flattening results |
 | `auth.py` | OAuth sign-in for remote servers, the redirect listener, and token storage in the keychain |
 | `google.py` | Read-only sign-in to Google and the Gmail, Calendar and Drive read tools |
-| `safety.py` | Hidden-text removal, provenance of an action's arguments, the quarantine reader's brief, and the action log |
+| `safety.py` | Hidden-text removal, provenance of an action's arguments, the quarantine reader's briefs and vault, and the action log |
 | `skills.py` | Loading built-in and user skills |
 | `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `run` and `chat` commands |
 
@@ -454,7 +474,7 @@ Design points:
 | `allow_after_untrusted` | Tools that keep running unasked even after outside content is read |
 | `max_actions_after_untrusted` | The most changing actions a task may take after outside content is read |
 | `untrusted_paths` | Workspace folders that hold outside content |
-| `quarantine_outside_content` | Have a tool-less model read outside content and pass on only facts |
+| `quarantine_outside_content` | `"auto"` (the default), `"all"` or `"off"`: which outside content a tool-less model reads on the agent's behalf |
 | `egress_max_chars` | After outside content, a tool that can send asks before sending more than this |
 | `compact_at_tokens` | Summarise a session's history past this size |
 | `memory`, `memory_budget_tokens`, `record_episodes` | Long-term memory on or off, how much of it goes in the prompt, and whether each run leaves a record |
@@ -482,7 +502,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader; skill tool limits; the action cap and log), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 

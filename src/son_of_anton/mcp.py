@@ -146,6 +146,7 @@ class MCPConnections:
                 private=config.get("private", True),  # its results are the user's data unless said otherwise
                 network=network,
                 allowed_hosts=hosts,
+                quarantine=outside,
             ))
             if remote.name in allowed:
                 # Allowlisted, not read-only: runs unasked until the session reads outside content.

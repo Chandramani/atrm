@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .context import ContextBuilder, ResultGate, mark_untrusted, select_tools
-from .safety import QUARANTINE, clean_invisible, quarantined
+from .safety import QUARANTINE, QUESTION, clean_invisible, quarantined
 from .tools import Registry, Tool, encode_result, object_schema
 
 SYSTEM = """You are Son of Anton, a capable personal agent. Use tools to complete the user's task.
@@ -194,7 +194,7 @@ class Agent:
                  context="", on_event=None, today=None, memory=(), memory_budget=1500,
                  system_budget=8000, scratchpad=None, offload_chars=8000, compact_at=0,
                  max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM,
-                 quarantine=False, reader_model=None):
+                 quarantine="off", reader_model=None, vault=None):
         self.client, self.model, self.registry = client, model, registry
         self.skills, self.max_steps, self.max_tokens = skills, max_steps, max_tokens
         self.context = context
@@ -205,7 +205,10 @@ class Agent:
         self.compact_at, self.on_compact = compact_at, on_compact
         self.max_tools, self.core_tools = max_tools, set(core_tools)
         self.base_system = base_system
-        self.quarantine, self.reader_model = quarantine, reader_model
+        # "off": outside content is only marked. "auto": other people's writing (mail bodies,
+        # MCP results, files in outside folders) is read in quarantine. "all": everything from outside.
+        self.quarantine = {True: "all", False: "off"}.get(quarantine, quarantine)
+        self.reader_model, self.vault = reader_model, vault
         self.task = ""
         self.report = []  # what went into the last system prompt, section by section
         self.offered = []  # the tools offered on the last run
@@ -266,7 +269,7 @@ class Agent:
                 lambda kind, name, payload, *rest: self.on_event(kind, name, payload, f"sub {number}", *rest[1:]),
                 self.today, scratchpad=self.scratchpad, offload_chars=self.offload_chars,
                 max_tools=self.max_tools, core_tools=self.core_tools, base_system=SUB_SYSTEM,
-                quarantine=self.quarantine, reader_model=self.reader_model,
+                quarantine=self.quarantine, reader_model=self.reader_model, vault=self.vault,
             )
             result = await worker.run(arguments["task"])
             self.usage.absorb(result.usage)
@@ -299,12 +302,38 @@ class Agent:
         facts = quarantined(reply)
         if facts is None:
             return "[This content could not be read safely, so it was withheld.]"
+        if self.vault is not None and "ask_reader" in self.registry.tools:
+            # The original is kept where no tool can open it. A narrow question can be put to it.
+            facts["source_id"] = self.vault.keep(content)
+            facts["more"] = "For a detail not given here, call ask_reader with this source_id and one question."
         return json.dumps(facts, ensure_ascii=False, indent=1)
+
+    def enable_reader(self):
+        """Register ask_reader: a narrow question about quarantined content, answered by the reader."""
+        async def ask_reader(arguments):
+            content = self.vault.open(arguments["source_id"])
+            response = await self.client.messages.create(
+                model=self.reader_model or self.model, max_tokens=600, system=QUESTION,
+                messages=[{"role": "user", "content": f"Question: {arguments['question'][:500]}\n\nContent:\n\n"
+                                                      + content[:150_000]}])
+            spent = Usage()
+            spent.add(response.usage)
+            self.usage.absorb(spent)
+            answer = " ".join("\n".join(b.text for b in response.content if b.type == "text").split())
+            return answer[:900] or "The reader gave no answer."
+
+        self.registry.add(Tool(
+            "ask_reader",
+            "Ask one specific question about content that was read in quarantine, such as an exact date, "
+            "amount or wording. Give the source_id from that result. The answer is outside content too.",
+            object_schema({"source_id": {"type": "string"}, "question": {"type": "string"}}, ["source_id", "question"]),
+            ask_reader, False, untrusted=True,
+        ))
 
     async def _call(self, call, gate):
         self.on_event("call", call["name"], call["input"], "")
         taint = self.registry.taint
-        before = taint.touches
+        before, strict_before = taint.touches, taint.strict
         result = await self.registry.execute(call["name"], call["input"])
         failed = isinstance(result, dict) and "error" in result
         outside = taint.touches > before and not failed  # this result carries outside content
@@ -314,7 +343,8 @@ class Agent:
             if invisible:
                 extra.append(f"{invisible} invisible characters removed")
                 result = raw
-            if self.quarantine and call["name"] != "delegate":
+            wanted = self.quarantine == "all" or (self.quarantine == "auto" and taint.strict > strict_before)
+            if wanted and call["name"] not in ("delegate", "ask_reader"):
                 raw = result = await self.read_in_quarantine(raw, call["name"])
                 extra.append("read in quarantine")
         text, note = gate.admit(call["name"], raw, failed, result, taint if outside else None)

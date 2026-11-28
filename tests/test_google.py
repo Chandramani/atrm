@@ -272,7 +272,8 @@ def test_settings_and_small_helpers(tmp_path):
 
 def test_the_agent_gets_google_tools_only_when_signed_in(project, monkeypatch, tmp_path, capsys):  # noqa: F811
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    (project / "anton.toml").write_text('model = "m"\n[google]\nclient_id = "id"\nclient_secret = "s"\nservices = ["gmail", "calendar"]\n')
+    (project / "anton.toml").write_text('model = "m"\nquarantine_outside_content = "off"\n[google]\nclient_id = "id"\n'
+                                        'client_secret = "s"\nservices = ["gmail", "calendar"]\n')
     client, fake = client_for(tmp_path)
     monkeypatch.setattr(cli, "google_client", lambda config, base: client)
 

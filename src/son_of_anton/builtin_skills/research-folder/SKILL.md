@@ -1,7 +1,7 @@
 ---
 name: research-folder
 description: Answer a question from a folder of documents (text, Markdown or PDF), with sources.
-tools: [list_files, read_file, search_files, read_scratch, save_note, write_file, delegate, "drive_*"]
+tools: [list_files, read_file, search_files, read_scratch, save_note, ask_reader, write_file, delegate, "drive_*"]
 ---
 1. Restate the question in one line. If the user named a folder, work inside it; otherwise
    use the whole workspace.

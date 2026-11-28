@@ -20,7 +20,8 @@ from .skills import load_skills
 from .tools import Registry, Taint, Tool, local_tools, object_schema
 
 CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_file", "edit_file",
-              "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate", *GOOGLE_TOOLS)
+              "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate", "ask_reader",
+              *GOOGLE_TOOLS)
 
 CONFIG_TEMPLATE = """\
 # Son of Anton settings. Paths are relative to this file.
@@ -41,7 +42,12 @@ auto_approve_tools = []            # for example ["write_file", "append_file"]
 allow_after_untrusted = []
 max_actions_after_untrusted = 5    # at most this many changing actions per task once outside content is read; 0 for no limit
 untrusted_paths = []               # workspace folders that hold outside content, for example ["downloads", "inbox"]
-quarantine_outside_content = false # true: a model with no tools reads outside content and passes on only facts
+
+# Quarantine: a model with no tools reads outside content and passes on only a summary and the
+# facts, so the agent that can act never sees the original. "auto" does this for what other
+# people wrote (mail bodies, MCP results, files in untrusted_paths) and, when nobody is there
+# to approve actions, for everything from outside. "all" always does it; "off" never.
+quarantine_outside_content = "auto"
 egress_max_chars = 300             # after outside content, a tool that can send asks before sending more than this
 
 # Summarise the history when a session's context passes this many tokens. The latest
@@ -510,8 +516,14 @@ async def run(args):
         need_key(base)
 
     allowed = set(config.get("auto_approve_tools", [])) | set(getattr(args, "approve", None) or [])
-    from .safety import ActionLog
+    from .safety import ActionLog, Vault
 
+    quarantine = {True: "all", False: "off"}.get(config.get("quarantine_outside_content", "auto"),
+                                                 config.get("quarantine_outside_content", "auto"))
+    if quarantine not in ("auto", "all", "off"):
+        raise UserError('quarantine_outside_content must be "auto", "all" or "off"')
+    if quarantine == "auto" and (getattr(args, "yes", False) or not sys.stdin.isatty()):
+        quarantine = "all"  # nobody is there to approve actions, so nothing from outside is read raw
     registry = Registry(make_approver(getattr(args, "yes", False)), auto_approve=allowed,
                         taint=Taint(base / ".anton" / "taint.json"),
                         allow_after_untrusted=config.get("allow_after_untrusted", []),
@@ -588,9 +600,11 @@ async def run(args):
             memory=store.standing() if store else (), memory_budget=config.get("memory_budget_tokens", 1500),
             scratchpad=scratchpad, offload_chars=config.get("offload_chars", 8000), compact_at=compact_at,
             max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=archive,
-            quarantine=config.get("quarantine_outside_content", False),
-            reader_model=config.get("subagent_model") or None,
+            quarantine=quarantine, reader_model=config.get("subagent_model") or None,
+            vault=Vault(base / ".anton" / "quarantine" / args.session),
         )
+        if quarantine != "off":
+            agent.enable_reader()
         if config.get("subagents", True):
             agent.enable_delegation(config.get("subagent_model") or None,
                                     config.get("subagent_max_steps", 10), config.get("max_subagents", 8))

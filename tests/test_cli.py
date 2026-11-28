@@ -248,8 +248,8 @@ def test_context_command_shows_what_would_be_sent_without_a_key(project, monkeyp
     assert anton(monkeypatch, "context", "Prepare today's brief", "--skill", "daily-brief") == 0
     out = capsys.readouterr().out
     for expected in ("System prompt sections:", "included", "Instructions", "Long-term memory", "Selected skill",
-                     "Tools: 12 of 12 offered", "Total before the conversation: about"):
+                     "Tools: 13 of 13 offered", "Total before the conversation: about"):
         assert expected in out
     (project / "anton.toml").write_text('model = "m"\nmax_tools = 0\n')
     assert anton(monkeypatch, "context", "hi") == 0
-    assert "Tools: 12 of 12 offered" in capsys.readouterr().out          # the built-in tools are always offered
+    assert "Tools: 13 of 13 offered" in capsys.readouterr().out          # the built-in tools are always offered

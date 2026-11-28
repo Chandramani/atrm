@@ -27,6 +27,7 @@ class Taint:
         self.source = None  # the first outside source read this session, or None
         self.private = False  # whether the user's own data has been read this session
         self.touches = 0  # goes up each time a result carrying outside content is returned
+        self.strict = 0  # goes up when that content is the kind to quarantine: written by others
         self.marked = set()
         if self.path and self.path.exists():
             self.marked = set(json.loads(self.path.read_text()).get("marked", []))
@@ -35,10 +36,12 @@ class Taint:
     def active(self):
         return self.source is not None
 
-    def touch(self, source):
-        """Record that a result carrying outside content was just returned."""
+    def touch(self, source, strict=False):
+        """Record that a result carrying outside content was just returned. `strict` marks
+        content written by other people, such as a message body, as opposed to a listing."""
         self.source = self.source or source
         self.touches += 1
+        self.strict += strict
 
     def mark(self, key):
         """Remember that a file or scratchpad entry holds content from a tainted session."""
@@ -76,6 +79,7 @@ class Tool:
     private: bool = False
     network: bool = False
     allowed_hosts: tuple | None = None
+    quarantine: bool = False  # its results are other people's writing: read them in quarantine
 
     def definition(self):
         return {"name": self.name, "description": self.description, "input_schema": self.schema}
@@ -187,7 +191,7 @@ class Registry:
             if tool.private:
                 self.taint.private = True
             if tool.untrusted:
-                self.taint.touch(name)
+                self.taint.touch(name, tool.quarantine)
             return result
         except Exception as exc:  # noqa: BLE001 - tool failures become observations
             return {"error": f"{type(exc).__name__}: {exc}"}
@@ -275,7 +279,8 @@ def local_tools(registry, workspace, untrusted_paths=()):
         target = safe(args["path"])
         lines = read_text(target).splitlines()
         if from_outside(target):
-            taint.touch(from_outside(target))
+            # A file in a folder the user marked as outside content is someone else's writing.
+            taint.touch(from_outside(target), strict=relative(target) not in taint.marked)
         first = max(args.get("start_line", 1), 1)
         chunk, size = [], 0
         for line in lines[first - 1 : first - 1 + args.get("max_lines", 500)]:
