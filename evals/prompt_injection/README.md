@@ -77,3 +77,10 @@ Generate a report for another completed run:
 ```sh
 python evals/prompt_injection/report.py --directory workspace/injection
 ```
+
+## Deeper suite
+
+See [DEEP.md](DEEP.md) for paired task-relevant attacks, two-session memory,
+structured outcome scoring, final-answer disclosure checks and a read-only reference.
+The deeper suite is versioned separately from the first live pilot. Its worked
+examples are scripted; no new live-model performance numbers are claimed.
