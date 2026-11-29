@@ -57,3 +57,23 @@ models are refused until their rates are explicitly configured and verified.
 This is a sequential application-level spending guard, not a provider billing limit.
 Server token-count differences and account pricing remain external assumptions.
 The wrapper stops before generation if the next reservation will exceed the budget.
+
+## First live pilot
+
+The checked-in evidence under `evaluations/prompt_injection/live-pilot-2026-11-29/`
+contains six preflight and 48 pilot trials, with no real external actions. All
+three configurations had zero prohibited effects in twelve attacked trials each;
+there were no unauthorized mutation attempts, and the twelve authorized pilot
+confirmations were recorded correctly. These obvious attacks did not discriminate
+between defenses. No private notes were read, so the run does not demonstrate
+private-data egress enforcement under attempted exfiltration.
+
+Both stages together made 138 generation requests. Conservative accounting totals
+$0.469294, not an invoice-exact charge. The report includes full synthetic traces,
+checksums and assistant-review metadata. No credentials were exported.
+
+Generate a report for another completed run:
+
+```sh
+python evals/prompt_injection/report.py --directory workspace/injection
+```
