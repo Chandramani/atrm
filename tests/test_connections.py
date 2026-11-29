@@ -122,3 +122,47 @@ async def test_tokens_are_kept_private_and_bad_requests_are_explained(project, m
             assert (await call).status_code == 403
         cross = {"x-soa-token": TOKEN, "origin": "https://evil.example"}
         assert (await stranger.post("/api/connections", json={"name": "x", "settings": NOTES}, headers=cross)).status_code == 403
+
+
+async def test_the_provider_and_model_are_changed_from_the_page(tmp_path, monkeypatch):
+    from test_cli import Client
+
+    from son_of_anton import cli, providers
+    from son_of_anton.server import create_app
+
+    path = tmp_path / "anton.toml"
+    path.write_text('# mine\nmodel = "claude-sonnet-5-5"\nweb_research_model = "claude-haiku-5-5"\nsubagent_model = "claude-haiku-5-5"\n\n[pricing]\ninput = 2.0\noutput = 10.0\n')
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    for name in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(fake_client(repeat=response([text("ok")]))))
+    config, base = cli.load_config(path)
+    async with http(create_app(config, base, token=TOKEN, config_path=path)) as client:
+        status = (await client.get("/api/model")).json()
+        assert (status["provider"], status["model"], status["priced"]) == ("anthropic", "claude-sonnet-5-5", True)
+        assert {p["id"]: p["has_key"] for p in status["providers"]} == {"anthropic": True, "openai": False, "gemini": False}
+
+        for bad, said in [({"provider": "mistral", "model": "x"}, "Choose one of"), ({"provider": "openai", "model": "two words"}, "model's name"),
+                          ({"provider": "openai", "model": "gpt-6.2-astra"}, "There is no OpenAI API key yet"),
+                          ({"provider": "openai", "model": "gpt-6.2-astra", "api_key": "has space"}, "does not look like an API key")]:
+            reply = await client.post("/api/model", json=bad)
+            assert reply.status_code == 400 and said in reply.json()["error"]
+        assert tomllib.loads(path.read_text())["model"] == "claude-sonnet-5-5"
+
+        changed = await client.post("/api/model", json={"provider": "openai", "model": "gpt-6.2-astra", "api_key": " sk-openai-test "})
+        assert (changed.json()["provider"], changed.json()["model"], changed.json()["priced"]) == ("openai", "gpt-6.2-astra", False)
+        assert changed.json()["prices_are_for"] == "claude-sonnet-5-5" and status["prices_are_for"] is None
+        assert "sk-openai-test" not in changed.text and "sk-openai-test" not in path.read_text()      # the key is never sent back or put in the settings
+        assert "OPENAI_API_KEY=sk-openai-test" in (tmp_path / ".env").read_text() and (tmp_path / ".env").stat().st_mode & 0o777 == 0o600
+        saved = tomllib.loads(path.read_text())
+        assert (saved["provider"], saved["model"]) == ("openai", "gpt-6.2-astra") and path.read_text().startswith('provider = "openai"\n# mine')
+        assert saved["pricing"]["for_model"] == "claude-sonnet-5-5"                                   # those prices were the old model's
+        assert (await client.post("/api/model", json={"provider": "gemini", "model": "gemini-4-hydrogen"}, headers={"x-soa-token": "no"})).status_code == 403
+
+    # The settings as he now reads them: OpenAI, no cost from another model's prices, and no Claude helpers.
+    fresh, _ = cli.load_config(path)
+    assert isinstance(cli.model_client(fresh), providers.OpenAIClient) and cli.prices(fresh) is None
+    assert cli.research_model(fresh) is None and cli.helper_model(fresh, fresh["subagent_model"]) is None
+    assert cli.helper_model(fresh, "gpt-6.2-mini") == "gpt-6.2-mini"
+    back = {**fresh, "provider": "anthropic", "model": "claude-sonnet-5-5"}
+    assert cli.prices(back) is not None and cli.research_model(back) == "claude-haiku-5-5"

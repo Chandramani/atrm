@@ -13,7 +13,7 @@ from pathlib import Path
 import anthropic
 
 from . import providers
-from .agent import Agent, Usage, compact
+from .agent import Agent, Usage, compact, repair
 from .context import Scratchpad, scratch_tools
 from .google import TOOL_NAMES as GOOGLE_TOOLS
 from .google_actions import WRITE_TOOL_NAMES
@@ -309,7 +309,21 @@ def research_model(config):
     """The model that reads web pages: the small Anthropic model unless told otherwise, and the
     main model with another provider, whose small models have other names."""
     default = "claude-haiku-5-5" if providers.provider_of(config) == "anthropic" else ""
-    return config.get("web_research_model", default) or None
+    return helper_model(config, config.get("web_research_model", default))
+
+
+def helper_model(config, name):
+    """A smaller model for a helper, or None for the main model. One left over from another
+    provider, as after switching provider in the page, is not used."""
+    return None if not name or providers.belongs_elsewhere(name, providers.provider_of(config)) else name
+
+
+def prices(config):
+    """The prices to work out a run's cost with, or None when they are another model's."""
+    pricing = config.get("pricing")
+    if pricing and pricing.get("for_model") not in (None, config["model"]):
+        return None
+    return pricing
 
 
 MODEL_ERRORS = (anthropic.APIError, providers.ModelError)
@@ -585,6 +599,9 @@ def drawing_reference():
     return text
 
 
+STOPPED_NOTE = "Stopped before this was finished. Steps already done are kept."
+
+
 class Live:
     """One open session: the agent with everything wired to it, and its saved history."""
 
@@ -612,12 +629,25 @@ class Live:
                                           self.scratchpad.notes(), usage=spent)
             self.context_tokens = 0
             self.save()
+        steps = []
+
+        def keep(history, usage):
+            steps.append(1)
+            self.save(history, usage.context_tokens)
+
         try:
-            result = await self.agent.run(task, self.messages, skill,
-                                          on_step=lambda history, usage: self.save(history, usage.context_tokens))
-        except BaseException:
+            result = await self.agent.run(task, self.messages, skill, on_step=keep)
+        except BaseException as stopped:
             # Stopped part-way: carry on from what was saved, not from before the task began.
             self.messages, self.context_tokens = load_session(self.state)
+            if isinstance(stopped, (asyncio.CancelledError, KeyboardInterrupt)):
+                # Record that it was stopped, so the conversation shows what was asked and the
+                # next message starts from a history that is complete.
+                history = list(self.messages) if steps else [*self.messages, {"role": "user", "content": task}]
+                history = repair(history)
+                history.append({"role": "assistant", "content": [{"type": "text", "text": STOPPED_NOTE}]})
+                self.messages = history
+                self.save()
             raise
         result.usage.absorb(spent)
         self.messages, self.context_tokens = result.messages, result.usage.context_tokens
@@ -741,7 +771,7 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
     compact_at = config.get("compact_at_tokens", 150000)
     live = Live(name=name, config=config, base=base, registry=registry, taint=taint, store=store,
                 scratchpad=scratchpad, skills=skills, state=state, messages=messages,
-                context_tokens=context_tokens, compact_at=compact_at, pricing=config.get("pricing"),
+                context_tokens=context_tokens, compact_at=compact_at, pricing=prices(config),
                 note=note, google_services=google_services, drawing=drawing)
     try:
         async with (
@@ -762,7 +792,7 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
                 memory=store.standing() if store else (), memory_budget=config.get("memory_budget_tokens", 1500),
                 scratchpad=scratchpad, offload_chars=config.get("offload_chars", 8000), compact_at=compact_at,
                 max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=live.archive,
-                quarantine=quarantine, reader_model=config.get("subagent_model") or None,
+                quarantine=quarantine, reader_model=helper_model(config, config.get("subagent_model")),
                 vault=Vault(base / ".anton" / "quarantine" / name), observe=observe, presenting=guide,
             )
             if quarantine != "off":
@@ -771,7 +801,7 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
                 agent.enable_web_research(research_model(config),
                                           config.get("web_research_max_searches", 3))
             if config.get("subagents", True):
-                agent.enable_delegation(config.get("subagent_model") or None,
+                agent.enable_delegation(helper_model(config, config.get("subagent_model")),
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))
             live.agent, live.client, live.connections = agent, client, connections
             yield live

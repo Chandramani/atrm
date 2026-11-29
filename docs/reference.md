@@ -73,7 +73,9 @@ web_research_model = ""            # the main model reads the pages, or name a s
 OPENAI_API_KEY=...                 # or GEMINI_API_KEY=...
 ```
 
-`anton doctor --live` then makes one small call to check the key and the model.
+`anton doctor --live` then makes one small call to check the key and the model. In the web interface the same change is made under **Settings → Model**.
+
+When the model is changed from the page, the prices under `[pricing]` are marked as the earlier model's (`for_model`), and no cost is shown until you enter the new model's prices and remove or update that line. A smaller model named for web research or sub-agents is ignored if it plainly belongs to another provider.
 
 Everything else is the same: tools, approvals, the handling of outside content, memory, sub-agents, skills and the web interface. Conversations are saved in one format whatever the provider, so a session started on one can be continued on another.
 

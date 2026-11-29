@@ -35,6 +35,15 @@ NO_SIGNATURE = "skip_thought_signature_validator"
 BROKEN_REPLIES = ("MALFORMED_RESPONSE", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "OTHER")
 
 
+FAMILIES = {"anthropic": ("claude",), "openai": ("gpt", "o1", "o3", "o4", "chatgpt"), "gemini": ("gemini",)}
+
+
+def belongs_elsewhere(model, provider):
+    """Whether a model name plainly belongs to a different provider from the one in use."""
+    name = (model or "").lower()
+    return any(name.startswith(prefix) for other, prefixes in FAMILIES.items() if other != provider for prefix in prefixes)
+
+
 class ModelError(Exception):
     """The provider refused or failed a request. The message is written for the user."""
 

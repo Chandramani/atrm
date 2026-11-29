@@ -509,9 +509,16 @@ class Agent:
             pending = {c["id"]: asyncio.ensure_future(self._call(c, gate))
                        for c in calls if c["name"] == "delegate"}
             results = []
-            for call in calls:
-                results.append(await pending[call["id"]] if call["id"] in pending
-                               else await self._call(call, gate))
+            try:
+                for call in calls:
+                    results.append(await pending[call["id"]] if call["id"] in pending
+                                   else await self._call(call, gate))
+            except BaseException:
+                # Stopped, or failed part-way: sub-agents started alongside must not carry on alone.
+                for running in pending.values():
+                    running.cancel()
+                await asyncio.gather(*pending.values(), return_exceptions=True)
+                raise
             messages.append({"role": "user", "content": results})
             if on_step:
                 on_step(messages, usage)  # save now: an interrupted run keeps what it did

@@ -198,3 +198,22 @@ def save_google_writes(path, services):
         raise SettingsError("Choose writes only for connected Calendar and/or Drive services.")
     section["write_services"] = [s for s in ("calendar", "drive") if s in services]
     path.write_text(tomlkit.dumps(document))
+
+
+def save_model(path, provider, model):
+    """Change the provider and the model in anton.toml. The prices there were entered for the
+    model in use before, so they are marked as that model's and not applied to another."""
+    import tomlkit
+
+    path = Path(path)
+    text = path.read_text()
+    if "provider" not in tomlkit.parse(text):  # at the top, since a plain setting must come before the first table
+        text = f'provider = "{provider}"\n' + text
+    document = tomlkit.parse(text)
+    before = document.get("model")
+    pricing = document.get("pricing")
+    if pricing is not None and before and before != model and "for_model" not in pricing:
+        pricing["for_model"] = before
+    document["provider"] = provider
+    document["model"] = model
+    path.write_text(tomlkit.dumps(document))

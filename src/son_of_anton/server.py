@@ -53,7 +53,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from . import auth, cli, settings, skills
+from . import auth, cli, providers, settings, skills
 from .mcp import MCPConnections
 from .safety import ActionLog
 from .tools import Registry
@@ -194,7 +194,24 @@ class Thread:
     def start(self, task, skill=None):
         if self.task and not self.task.done():
             raise RuntimeError("Son of Anton is still working on the previous message in this conversation.")
+        while not self.queue.empty():  # what a stopped run left behind, with nobody listening
+            self.queue.get_nowait()
         self.task = asyncio.create_task(self._run(task, skill))
+
+    async def stop(self):
+        """Stop the task in progress: the model call, the tool or the sub-agents it is waiting on,
+        and any approval it is waiting for. Steps already finished stay saved. Returns whether
+        there was anything to stop."""
+        if not self.busy():
+            return False
+        for future in self.waiting.values():
+            future.cancel()
+        self.waiting.clear()
+        if self.task and not self.task.done():
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)  # wait until it has really ended
+        self.queue.put_nowait(("stopped", None))
+        return True
 
     async def _run(self, task, skill):
         try:
@@ -249,6 +266,10 @@ class Thread:
                                           input_tokens=used.input_tokens, output_tokens=used.output_tokens,
                                           cached_input_tokens=used.cache_read_tokens,
                                           cache_write_input_tokens=used.cache_write_tokens)]))
+                elif kind == "stopped":
+                    yield encoder.encode(StateSnapshotEvent(snapshot=self.state()))
+                    yield encoder.encode(RunFinishedEvent(thread_id=self.thread_id, run_id=run_id, result={"status": "stopped"},
+                                                          outcome=RunFinishedSuccessOutcome(type="success")))
                 else:
                     yield encoder.encode(RunErrorEvent(message=payload))
                 return
@@ -464,6 +485,15 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                               "messages": asked, "outside_content": bool(cli.session_taint(path))})
         return cors(JSONResponse({"conversations": sorted(found, key=lambda c: -c["updated"])[:100]}), request)
 
+    async def stop(request):
+        """Stop the task a conversation is working on. The work on this machine ends, not just the page's view of it."""
+        if request.method == "OPTIONS":
+            return cors(Response(status_code=204), request)
+        if not allowed(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        thread = threads.get(request.path_params["thread"])
+        return cors(JSONResponse({"stopped": bool(thread) and await thread.stop()}), request)
+
     async def relabel(request):
         """Rename a conversation, or pin it to the top of the list."""
         if not allowed(request):
@@ -632,6 +662,45 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         busy = await apply_settings()
         return JSONResponse({"connections": listed(threads.get(request.query_params.get("thread", ""))), "busy": busy})
 
+    # ----------------------------------------------------------------------- model
+
+    def model_status():
+        chosen = providers.provider_of(config)
+        return {"provider": chosen, "model": config["model"], "priced": cli.prices(config) is not None,
+                "prices_are_for": (config.get("pricing") or {}).get("for_model") if cli.prices(config) is None else None,
+                "providers": [{"id": name, "name": entry["name"], "key": entry["key"],
+                               "has_key": providers.has_key({"provider": name})}
+                              for name, entry in providers.PROVIDERS.items()]}
+
+    @guarded
+    async def model(request):
+        """Which provider and model he runs on (GET), or a change of them (POST). A key typed in
+        the page goes to the private .env file and is never sent back."""
+        import os
+
+        if request.method == "GET":
+            return JSONResponse(model_status())
+        given = await request.json()
+        chosen, name = given.get("provider"), " ".join(str(given.get("model", "")).split())
+        if chosen not in providers.PROVIDERS:
+            raise settings.SettingsError(f"Choose one of: {', '.join(providers.PROVIDERS)}.")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}", name):
+            raise settings.SettingsError("Enter the model's name as the provider writes it, for example claude-sonnet-5-5.")
+        entry = providers.PROVIDERS[chosen]
+        key = str(given.get("api_key") or "").strip()
+        if key and (len(key) > 400 or not re.fullmatch(r"[\x21-\x7e]+", key)):
+            raise settings.SettingsError("That does not look like an API key.")
+        if not key and not providers.has_key({"provider": chosen}) and not (chosen == "openai" and config.get("base_url")):
+            raise settings.SettingsError(f"There is no {entry['name']} API key yet. Paste one here, or add {entry['key']} to the .env file.")
+        if any(thread.busy() for thread in threads.values()):
+            raise settings.SettingsError("A conversation is in the middle of a task. Change the model when it has finished.")
+        if key:
+            settings.set_secret(base / ".env", entry["key"], key)
+            os.environ[entry["key"]] = key
+        settings.save_model(config_path, chosen, name)
+        await apply_settings()
+        return JSONResponse(model_status())
+
     # ---------------------------------------------------------------------- skills
 
     def skills_folder():
@@ -757,8 +826,10 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
     app = Starlette(routes=[Route("/agent", agent, methods=["POST", "OPTIONS"]),
                             Route("/agent/connect", connect, methods=["POST", "OPTIONS"]),
                             Route("/api/conversations", conversations, methods=["GET", "OPTIONS"]),
+                            Route("/api/conversations/{thread}/stop", stop, methods=["POST", "OPTIONS"]),
                             Route("/api/conversations/{thread}", forget, methods=["DELETE", "PATCH", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
+                            Route("/api/model", model, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/skills", skill_set, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/skills/{name}", skill_remove, methods=["DELETE", "OPTIONS"]),
                             Route("/api/google", google, methods=["GET", "POST", "DELETE", "OPTIONS"]),

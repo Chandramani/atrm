@@ -316,3 +316,106 @@ async def test_an_approval_left_unanswered_is_abandoned_when_the_page_returns(pr
         assert kinds(after)[-1] == "RUN_FINISHED" and after[-1]["outcome"] == {"type": "success"}
         sent = model.messages.create.await_args.kwargs["messages"]
         assert sent[2]["content"][0]["content"] == "Interrupted before this ran. It did not complete."
+
+
+async def test_stop_ends_the_work_on_the_server_and_the_conversation_carries_on(project, monkeypatch):  # noqa: F811
+    import asyncio
+
+    from test_subagents import is_sub, last_results, scripted
+
+    seen = {"started": 0, "cancelled": 0, "finished": 0, "blocking": True}
+    waiting = asyncio.Event()
+
+    async def slow(kwargs):                      # a model call that takes a long time, as a real one can
+        seen["started"] += 1
+        waiting.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            seen["cancelled"] += 1
+            raise
+        seen["finished"] += 1
+
+    def answer(kwargs):
+        if not seen["blocking"]:
+            return response([text("Thursday at 3pm.")])
+        if is_sub(kwargs):
+            return slow(kwargs)
+        if not last_results(kwargs):             # two sub-agents at once, then a third step that must never be asked for
+            return response([call("delegate", {"task": "Read the notes"}, "d1"), call("delegate", {"task": "Read the briefs"}, "d2")], "tool_use")
+        raise AssertionError("the task carried on after it was stopped")
+
+    model = scripted(answer)
+    original = model.messages.create
+
+    async def create(**kwargs):                  # lets the scripted answer be something that takes time
+        result = await original(**kwargs)
+        return await result if asyncio.iscoroutine(result) else result
+
+    model.messages.create = create
+    app = app_for(project, monkeypatch, model)
+    async with http(app) as client:
+        assert (await client.post("/api/conversations/t/stop")).json() == {"stopped": False}      # nothing is running yet
+        running = asyncio.create_task(run(client, "t", "Summarise my notes and briefs"))
+        await asyncio.wait_for(waiting.wait(), 5)
+        await asyncio.sleep(0.05)
+        assert seen["started"] == 2 and not running.done()                                         # both sub-agents are mid-call
+        assert (await client.post("/api/conversations/t/stop")).json() == {"stopped": True}
+        events = await asyncio.wait_for(running, 5)
+        assert seen == {"started": 2, "cancelled": 2, "finished": 0, "blocking": True}             # both calls were cut off, not left to finish
+        assert events[-1]["type"] == "RUN_FINISHED" and events[-1]["result"] == {"status": "stopped"}
+        assert (await client.post("/api/conversations/t/stop")).json() == {"stopped": False}
+        assert (await client.post("/api/conversations/t/stop", headers={"x-soa-token": "wrong"})).status_code == 403
+
+        # What was asked is kept, and the next message is answered as usual.
+        seen["blocking"] = False
+        again = await run(client, "t", "When is the call?")
+        assert [e["delta"] for e in again if e["type"] == "TEXT_MESSAGE_CONTENT"] == ["Thursday at 3pm."]
+        assert kinds(again)[-1] == "RUN_FINISHED" and "RUN_ERROR" not in kinds(again)
+        shown = json.dumps(await connect(client, "t"))
+        assert "Summarise my notes and briefs" in shown and "Stopped before this was finished." in shown
+        assert "Interrupted before this ran" in shown                                              # the two sub-agent calls are closed off
+
+
+async def test_a_task_stopped_before_its_first_reply_is_still_in_the_conversation(project, monkeypatch):  # noqa: F811
+    import asyncio
+
+    from test_subagents import scripted
+
+    started = asyncio.Event()
+    state = {"slow": True}
+
+    async def create(**kwargs):
+        if state["slow"]:
+            started.set()
+            await asyncio.sleep(60)
+        return response([text("Thursday at 3pm.")])
+
+    model = scripted(lambda kwargs: None)
+    model.messages.create = create
+    app = app_for(project, monkeypatch, model)
+    async with http(app) as client:
+        running = asyncio.create_task(run(client, "t", "Do something slow"))
+        await asyncio.wait_for(started.wait(), 5)
+        assert (await client.post("/api/conversations/t/stop")).json() == {"stopped": True}
+        await asyncio.wait_for(running, 5)
+        listed = (await client.get("/api/conversations")).json()["conversations"]
+        assert [c["title"] for c in listed] == ["Do something slow"]                               # it was asked, so it is listed
+        state["slow"] = False
+        again = await run(client, "t", "When is the call?", run_id="r2")
+        assert [e["delta"] for e in again if e["type"] == "TEXT_MESSAGE_CONTENT"] == ["Thursday at 3pm."]
+    saved = json.loads((project / ".anton/sessions/ui-t.json").read_text())["messages"]
+    assert [m["role"] for m in saved] == ["user", "assistant", "user", "assistant"]                # a complete history, turn by turn
+    assert saved[1]["content"][0]["text"].startswith("Stopped before this was finished.")
+
+
+async def test_stop_also_ends_a_task_that_is_waiting_for_an_approval(project, monkeypatch):  # noqa: F811
+    model = fake_client(response([call("write_file", {"path": "a.md", "content": "x"}, "w1")], "tool_use"), response([text("ok")]))
+    app = app_for(project, monkeypatch, model)
+    async with http(app) as client:
+        events = await run(client, "t", "Save a file")
+        assert events[-1]["outcome"]["type"] == "interrupt"
+        assert (await client.post("/api/conversations/t/stop")).json() == {"stopped": True}
+        assert not (project / "workspace/a.md").exists() and model.messages.create.await_count == 1
+        again = await run(client, "t", "hello", run_id="r2")                                       # no approval is left hanging
+        assert kinds(again)[-1] == "RUN_FINISHED" and [e["delta"] for e in again if e["type"] == "TEXT_MESSAGE_CONTENT"] == ["ok"]

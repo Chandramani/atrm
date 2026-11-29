@@ -12,6 +12,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 import { type Connection, Connections } from "./connections";
 import { Google, type GoogleStatus } from "./google";
+import { Model, type ModelStatus } from "./model";
 import { type Skill, Skills } from "./skills";
 import { applyTheme } from "./theme";
 
@@ -31,6 +32,18 @@ class SoaAgent extends HttpAgent {
 
   clone() {
     return Object.setPrototypeOf(super.clone(), SoaAgent.prototype) as this;
+  }
+
+  // The stop button. Closing the page's connection is not enough: the server is told to stop
+  // the work itself, the model call and any tool or sub-agent in progress.
+  abortRun() {
+    if (this.threadId) {
+      void fetch(`${SERVER}/api/conversations/${encodeURIComponent(this.threadId)}/stop`, { method: "POST", headers: { "x-soa-token": TOKEN } })
+        .catch(() => {});
+    }
+    super.abortRun();
+    // Said in the chat, so it is clear the silence that follows is on purpose.
+    this.addMessage({ id: crypto.randomUUID(), role: "assistant", content: "*Stopped. Steps already finished are kept.*" });
   }
 }
 
@@ -164,6 +177,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   const [refresh, setRefresh] = useState(0);
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [model, setModel] = useState<ModelStatus | undefined>();
   const [dark, toggleTheme] = useTheme();
   const thread = encodeURIComponent(threadId);
   const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length, live.messages.length > 0]);
@@ -178,6 +192,9 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
       .catch(() => { if (!cancelled) setConversations((known) => known ?? []); });
     call("/api/skills")
       .then((data) => { if (!cancelled) setSkills(data.skills ?? []); })
+      .catch(() => {});
+    call("/api/model")
+      .then((data) => { if (!cancelled) setModel(data); })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [stamp, thread, refresh]);
@@ -258,7 +275,9 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
                 <button aria-label={`Stop using the skill ${skill}`} title="Stop using it" onClick={() => setSkill(null)}><Icon name="close" size={11} /></button>
               </span>
             ) : null}
-            <span className="soa-pill">{state.model ?? info.model ?? ""}</span>
+            <button className="soa-pill soa-pill-button" title="Change the provider or the model" onClick={() => setView("settings")}>
+              {model?.model ?? state.model ?? info.model ?? ""}
+            </button>
           </div>
         </header>
         <div className="soa-main">
@@ -271,7 +290,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
           </main>
           {view ? (
             <Drawer view={view} close={() => setView(null)} info={info} session={state.session}
-                    dark={dark} toggleTheme={toggleTheme} skills={skills} skill={skill} setSkill={setSkill}
+                    dark={dark} toggleTheme={toggleTheme} skills={skills} skill={skill} setSkill={setSkill} model={model}
                     call={(path, method, body) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body)}
                     onChange={() => setRefresh((n) => n + 1)} />
           ) : null}
@@ -411,9 +430,9 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
 
 const TITLES: Record<View, string> = { skills: "Skills", memory: "Memory", connections: "Connections", activity: "Activity", settings: "Settings" };
 
-function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme, skills, skill, setSkill }: {
+function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme, skills, skill, setSkill, model }: {
   view: View; close: () => void; info: Info; session?: string; dark: boolean; toggleTheme: () => void;
-  skills: Skill[]; skill: string | null; setSkill: (name: string | null) => void;
+  skills: Skill[]; skill: string | null; setSkill: (name: string | null) => void; model?: ModelStatus;
   call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
 }) {
   return (
@@ -451,6 +470,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
       ) : null}
       {view === "settings" ? (
         <>
+          <Model status={model} call={call} onChange={onChange} />
           <section>
             <h3>Session</h3>
             <div className="soa-row"><span>Name</span><code title={session ?? info.session}>{session ?? info.session ?? "not started"}</code></div>
