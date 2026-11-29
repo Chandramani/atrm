@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 import { type Connection, Connections } from "./connections";
 import { Google, type GoogleStatus } from "./google";
+import { type Skill, Skills } from "./skills";
 import { applyTheme } from "./theme";
 
 const AGENT = "son-of-anton";
@@ -47,12 +48,14 @@ function rememberedThread(): string {
 
 export default function App() {
   const [threadId, setThreadId] = useState(rememberedThread);
+  // The skill he follows for what is asked next. It travels with each request to the server.
+  const [skill, setSkill] = useState<string | null>(null);
   useEffect(() => {
     try { window.localStorage.setItem(THREAD_KEY, threadId); } catch { /* not essential */ }
   }, [threadId]);
   return (
-    <CopilotKit agents__unsafe_dev_only={{ [AGENT]: agent }}>
-      <Workspace threadId={threadId} openThread={setThreadId} />
+    <CopilotKit agents__unsafe_dev_only={{ [AGENT]: agent }} properties={skill ? { skill } : {}}>
+      <Workspace threadId={threadId} openThread={setThreadId} skill={skill} setSkill={setSkill} />
     </CopilotKit>
   );
 }
@@ -81,7 +84,7 @@ async function call(path: string, method = "GET", body?: unknown) {
   return data;
 }
 
-type View = "memory" | "connections" | "activity" | "settings";
+type View = "skills" | "memory" | "connections" | "activity" | "settings";
 
 // Small line drawings, so the page needs no icon package.
 const PATHS: Record<string, ReactNode> = {
@@ -135,7 +138,9 @@ function useTheme(): [boolean, () => void] {
   return [dark, toggle];
 }
 
-function Workspace({ threadId, openThread }: { threadId: string; openThread: (id: string) => void }) {
+function Workspace({ threadId, openThread, skill, setSkill }: {
+  threadId: string; openThread: (id: string) => void; skill: string | null; setSkill: (name: string | null) => void;
+}) {
   // Every tool call is drawn as a card that fits what the tool does.
   useDefaultRenderTool({ render: (props: any) => <ToolCard {...props} /> }, []);
 
@@ -158,6 +163,7 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
   const [sidebar, setSidebar] = useState(() => !narrow());
   const [refresh, setRefresh] = useState(0);
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
+  const [skills, setSkills] = useState<Skill[]>([]);
   const [dark, toggleTheme] = useTheme();
   const thread = encodeURIComponent(threadId);
   const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length, live.messages.length > 0]);
@@ -170,6 +176,9 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
     call("/api/conversations")
       .then((data) => { if (!cancelled) setConversations(data.conversations ?? []); })
       .catch(() => { if (!cancelled) setConversations((known) => known ?? []); });
+    call("/api/skills")
+      .then((data) => { if (!cancelled) setSkills(data.skills ?? []); })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [stamp, thread, refresh]);
 
@@ -223,6 +232,12 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
                 {usage.cost != null ? ` · $${Number(usage.cost).toFixed(3)}` : ""}
               </span>
             ) : null}
+            {skill ? (
+              <span className="soa-pill soa-pill-skill" title="He follows this skill for what you ask next.">
+                Skill · {skill}
+                <button aria-label={`Stop using the skill ${skill}`} title="Stop using it" onClick={() => setSkill(null)}><Icon name="close" size={11} /></button>
+              </span>
+            ) : null}
             <span className="soa-pill">{state.model ?? info.model ?? ""}</span>
           </div>
         </header>
@@ -234,7 +249,7 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
           </main>
           {view ? (
             <Drawer view={view} close={() => setView(null)} info={info} session={state.session}
-                    dark={dark} toggleTheme={toggleTheme}
+                    dark={dark} toggleTheme={toggleTheme} skills={skills} skill={skill} setSkill={setSkill}
                     call={(path, method, body) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body)}
                     onChange={() => setRefresh((n) => n + 1)} />
           ) : null}
@@ -298,7 +313,7 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
     return grouped(wanted ? conversations.filter((c) => c.title.toLowerCase().includes(wanted)) : conversations);
   }, [conversations, query]);
   const links: [View, string, string][] = [
-    ["memory", "memory", "Memory"], ["connections", "plug", "Connections"],
+    ["skills", "spark", "Skills"], ["memory", "memory", "Memory"], ["connections", "plug", "Connections"],
     ["activity", "activity", "Activity"], ["settings", "settings", "Settings"],
   ];
   return (
@@ -358,10 +373,11 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
   );
 }
 
-const TITLES: Record<View, string> = { memory: "Memory", connections: "Connections", activity: "Activity", settings: "Settings" };
+const TITLES: Record<View, string> = { skills: "Skills", memory: "Memory", connections: "Connections", activity: "Activity", settings: "Settings" };
 
-function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme }: {
+function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme, skills, skill, setSkill }: {
   view: View; close: () => void; info: Info; session?: string; dark: boolean; toggleTheme: () => void;
+  skills: Skill[]; skill: string | null; setSkill: (name: string | null) => void;
   call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
 }) {
   return (
@@ -370,6 +386,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme 
         <h2>{TITLES[view]}</h2>
         <button className="soa-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
       </div>
+      {view === "skills" ? <Skills skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
       {view === "memory" ? (
         <section>
           <div className="soa-muted soa-lead">What he has been told to keep between conversations. He asks before saving anything.</div>
@@ -425,10 +442,6 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme 
               ))}
             </div>
             {!info.tools ? <div className="soa-muted">Send a message to start a session.</div> : null}
-          </section>
-          <section>
-            <h3>Skills</h3>
-            {(info.skills ?? []).map((s) => <div key={s.name} className="soa-skill"><code>{s.name}</code><div className="soa-muted">{s.description}</div></div>)}
           </section>
         </>
       ) : null}

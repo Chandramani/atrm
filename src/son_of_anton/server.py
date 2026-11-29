@@ -54,7 +54,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from . import auth, cli, settings
+from . import auth, cli, settings, skills
 from .mcp import MCPConnections
 from .safety import ActionLog
 from .tools import Registry
@@ -580,7 +580,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                 return JSONResponse({"error": "forbidden"}, status_code=403)
             try:
                 return cors(await handler(request), request)
-            except (settings.SettingsError, cli.UserError) as error:
+            except (settings.SettingsError, cli.UserError, skills.SkillError) as error:
                 return cors(JSONResponse({"error": str(error)}, status_code=400), request)
         return wrapped
 
@@ -632,6 +632,37 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             raise settings.SettingsError(f"There is no connection called {name}.")
         busy = await apply_settings()
         return JSONResponse({"connections": listed(threads.get(request.query_params.get("thread", ""))), "busy": busy})
+
+    # ---------------------------------------------------------------------- skills
+
+    def skills_folder():
+        return base / config.get("skills_dir", "skills")
+
+    def skill_list():
+        try:
+            found = skills.load_skills(skills_folder())
+        except (ValueError, KeyError, TypeError) as error:  # a file edited by hand into something unreadable
+            raise settings.SettingsError(f"A skill file could not be read: {error}") from None
+        built_in = skills.load_skills()
+        return [{"name": name, "description": skill["description"], "instructions": skill["instructions"].strip(),
+                 "tools": skill["tools"] or [], "builtin": skill["builtin"], "replaces_builtin": not skill["builtin"] and name in built_in}
+                for name, skill in sorted(found.items())]
+
+    @guarded
+    async def skill_set(request):
+        """The skills he can follow (GET), or one of your own added or changed (POST)."""
+        if request.method == "POST":
+            name, text = skills.clean_skill(await request.json())
+            skills.save_skill(skills_folder(), name, text)
+            await apply_settings()
+        return JSONResponse({"skills": skill_list()})
+
+    @guarded
+    async def skill_remove(request):
+        if not skills.remove_skill(skills_folder(), request.path_params["name"]):
+            raise settings.SettingsError("That is not one of your own skills. Built-in skills cannot be deleted, only replaced.")
+        await apply_settings()
+        return JSONResponse({"skills": skill_list()})
 
     # ---------------------------------------------------------------------- Google
 
@@ -729,6 +760,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                             Route("/api/conversations", conversations, methods=["GET", "OPTIONS"]),
                             Route("/api/conversations/{thread}", forget, methods=["DELETE", "PATCH", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
+                            Route("/api/skills", skill_set, methods=["GET", "POST", "OPTIONS"]),
+                            Route("/api/skills/{name}", skill_remove, methods=["DELETE", "OPTIONS"]),
                             Route("/api/google", google, methods=["GET", "POST", "DELETE", "OPTIONS"]),
                             Route("/api/google/login", google_sign_in, methods=["POST", "OPTIONS"]),
                             Route("/api/google/permissions", google_permissions, methods=["POST", "OPTIONS"]),

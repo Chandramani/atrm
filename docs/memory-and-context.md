@@ -83,7 +83,9 @@ Sub-agents cost tokens: each one pays for its own reading. They are worth it whe
 
 ## Teach a skill
 
-Create `skills/<skill-name>/SKILL.md` next to `anton.toml`:
+In the web interface, open **Skills**: press **New skill** to write one, **Customise** to change a built-in one (your version replaces it, and deleting yours brings the original back), and **Use** to have him follow one for what you ask next. The header shows the skill in use until you switch it off.
+
+A skill is a file, so you can also create `skills/<skill-name>/SKILL.md` next to `anton.toml` yourself:
 
 ```markdown
 ---

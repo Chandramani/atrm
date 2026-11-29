@@ -197,3 +197,8 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 .soa-steps { margin: 0; padding-left: 18px; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
 .soa-steps a { color: var(--soa-accent); }
 .soa-form input[type=file] { padding: 5px; font-size: 12px; }
+.soa-pill-skill { display: inline-flex; align-items: center; gap: 5px; background: var(--soa-info-bg); color: var(--soa-info-ink); }
+.soa-pill-skill button { display: grid; place-items: center; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.soa-pill-skill button:hover { background: var(--soa-surface); }
+.soa-form textarea { resize: vertical; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.soa-form label > span { font-size: 11.5px; }

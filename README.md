@@ -97,7 +97,7 @@ For a back-and-forth conversation, use `anton chat --session personal`. `/exit` 
 | **Remember** | Preferences and facts you approve are kept across sessions. [Memory](docs/memory-and-context.md) |
 | **Stay within budget** | Large results are set aside, long conversations are summarised, and the cost of each run is printed. [Context](docs/memory-and-context.md#keeping-the-context-small) |
 | **Hand off research** | Sub-agents with their own context and read-only tools. [Sub-agents](docs/memory-and-context.md#sub-agents) |
-| **Learn a workflow** | A skill is a Markdown file with instructions and the tools it may use. [Skills](docs/memory-and-context.md#teach-a-skill) |
+| **Learn a workflow** | A skill is a set of steps and the tools it may use, written in the page or as a Markdown file. [Skills](docs/memory-and-context.md#teach-a-skill) |
 | **Run on a schedule** | Unattended runs refuse anything that would need a yes. [Reference](docs/reference.md#run-it-on-a-schedule) |
 
 ![The web interface asking for approval after reading a file from an outside folder](docs/web-ui.jpg)
