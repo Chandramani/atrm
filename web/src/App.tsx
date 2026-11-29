@@ -202,6 +202,25 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   const google = info.google_status?.state === "connected";
   const starters = google && info.google_status?.services.includes("calendar") ? [...STARTERS.slice(0, 3), CALENDAR] : STARTERS;
   const usage = state.usage ?? {};
+  // The + button beside the message box, and "/" typed in it: pick a skill, or see what is connected.
+  const google_label = google ? `Google · ${info.google_status?.services.join(", ")}` : "Google · not connected";
+  const menu = [
+    { label: skill ? `Skill · ${skill}` : "Use a skill", items: [
+      ...skills.map((s) => ({ label: `${s.name === skill ? "✓ " : ""}${s.name}`, action: () => setSkill(s.name === skill ? null : s.name) })),
+      "-" as const,
+      ...(skill ? [{ label: "Stop using a skill", action: () => setSkill(null) }] : []),
+      { label: "New skill, or change one…", action: () => setView("skills") },
+    ] },
+    { label: "Connections", items: [
+      { label: google_label, action: () => setView("connections") },
+      ...(info.connections ?? []).map((c) => ({
+        label: `${c.name} · ${c.status === "connected" ? `${c.tools.length} tools` : c.status === "failed" ? "not connected" : "not checked yet"}`,
+        action: () => setView("connections"),
+      })),
+      "-" as const,
+      { label: "Add a connection…", action: () => setView("connections") },
+    ] },
+  ];
   return (
     <ToolNotes.Provider value={state.tools ?? {}}>
     <Session.Provider value={{ outside: state.outside_content ?? null, ask }}>
@@ -244,7 +263,8 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
         <div className="soa-main">
           <main className={`soa-chat ${fresh ? "soa-chat-fresh" : ""}`}>
             <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
-                         labels={{ chatInputPlaceholder: "Ask Son of Anton anything…" }} />
+                         labels={{ chatInputPlaceholder: "Ask Son of Anton anything…", chatInputToolbarAddButtonLabel: "Skills and connections" }}
+                         input={{ toolsMenu: menu }} />
             {fresh ? <Hero starters={starters} ask={ask} connect={info.google_status && !google ? () => setView("connections") : undefined} /> : null}
           </main>
           {view ? (
