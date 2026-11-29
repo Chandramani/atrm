@@ -1,5 +1,6 @@
 # Son of Anton settings. Paths are relative to this file.
-model = "claude-sonnet-5-5"        # any model your Anthropic account can use
+provider = "anthropic"             # or "openai" or "gemini", with that provider's key in .env and one of its models below
+model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
 skills_dir = "skills"              # your own skills; three are built in
 max_steps = 20                     # model turns per task, 1 to 100
@@ -50,7 +51,7 @@ present_results = true
 # Web research: a question answered from public web pages by a separate model call that has web
 # search and none of your data. Each search is charged by Anthropic on top of the tokens used.
 web_research = true
-web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model
+web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model (with another provider, name one of its models or leave empty)
 web_research_max_searches = 3      # per question
 
 # Sub-agents: research handed to a worker with its own context and read-only tools.

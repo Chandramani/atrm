@@ -58,6 +58,30 @@ Design points:
 - **Injection is contained, not just discouraged.** Outside content is marked, and reading any suspends the allowlists for the rest of the session and for anything written during it. The tests use a scripted model that obeys every injected instruction, and assert that nothing it tries gets through.
 - **MCP results are sent as text.** The model reads a tool's text output, not the protocol envelope around it.
 
+## Model providers
+
+He runs on Anthropic's models by default. To use OpenAI's or Google's Gemini, set the provider and a model in `anton.toml` and put that provider's key in `.env`:
+
+```toml
+provider = "openai"                # or "gemini"
+model = "gpt-6.2-astra"            # for Gemini, for example "gemini-4-hydrogen"
+web_research_model = ""            # the main model reads the pages, or name a smaller model from the same provider
+```
+
+```sh
+# .env
+OPENAI_API_KEY=...                 # or GEMINI_API_KEY=...
+```
+
+`anton doctor --live` then makes one small call to check the key and the model.
+
+Everything else is the same: tools, approvals, the handling of outside content, memory, sub-agents, skills and the web interface. Conversations are saved in one format whatever the provider, so a session started on one can be continued on another.
+
+- **Prices.** Set the prices under `[pricing]` to your model's, and `small_input` and `small_output` to those of any smaller model you name for `subagent_model` or `web_research_model`. OpenAI and Gemini cache a repeated prompt by themselves, so there is no cache-write charge.
+- **Web research.** OpenAI uses its own web search, and Gemini uses Google Search. Google Search takes no limit on searches and no list of sites, so `web_research_max_searches` does not apply to it, and a site filter is passed as part of the question. Its sources are links through Google that lead on to the page.
+- **OpenAI-compatible servers.** With OpenAI itself he uses its Responses API, which its current models need for tool calls. `base_url` points him at another server that speaks the older Chat Completions API, such as a local model: `base_url = "http://localhost:11434/v1"`. No key is needed when `base_url` is set. Web research needs OpenAI itself. A model has to be good at calling tools for him to be useful.
+- **How it is built.** The agent is written against one interface, Anthropic's `messages.create`. `providers.py` presents that interface for each other provider and translates every request and reply, so nothing else in the code knows which provider is in use. It calls the providers' web APIs directly and adds no dependency.
+
 ## Settings
 
 `anton.toml`, with paths relative to the file:

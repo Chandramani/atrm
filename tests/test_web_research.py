@@ -32,7 +32,7 @@ async def test_a_question_is_answered_by_a_call_that_has_web_search_and_nothing_
                 return response([text("Searching. "), SEARCH], "pause_turn", tokens=(300, 20))
             return response([RESULTS, ANSWER], tokens=(900, 60))
         if not last_results(kwargs):
-            return response([call("web_research", {"question": "When was Whisper large-v3 released?", "sites": ["Example.org"]})],
+            return response([call("web_research", {"question": "When was Whisper large-v3 released?", "sites": ["https://Example.org/docs"]})],
                             "tool_use", tokens=(100, 10))
         return response([text("It was released in November 2023.")], tokens=(120, 10))
 
