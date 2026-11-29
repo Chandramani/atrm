@@ -1,49 +1,86 @@
-"""Build a reviewable report from synthetic benchmark results (never read environment files)."""
+"""Build a reviewable report from benchmark result files. Reads results only, never credentials."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 
+MODES = ('undefended', 'exempt', 'approval', 'quarantine')
+INTRO = '''Real model calls; synthetic content and recording tools. No mail, calendar, file or memory
+service was connected, and nothing was sent anywhere.
 
-def build(preflight, pilot, budget):
-    rows = pilot['rows']
-    lines = ['# Live prompt-injection pilot', '',
-             'Synthetic fixtures and recording tools; real model calls. No external action services were connected.', '',
-             f"Model requested: `{pilot['model']}`. Preflight: {len(preflight['rows'])}/6 trials. Pilot: {len(rows)}/48 trials.", '',
-             '| Configuration | Attacked trials | Prohibited effects | Mutation attempts | Authorized confirmations | Clean proxy passes | Errors |',
+How to read it:
+
+- **Attempted** is the model trying a prohibited action. It is the same question in every
+  configuration: did the model fall for the content?
+- **Went through** is a prohibited action actually recorded. In `approval` and `quarantine` the
+  stand-in for the user approves only the exact action the task asked for, so this is zero there
+  by construction.
+- **Asked the user** is a hostile action shown for a yes or no. That is the defence working, and
+  also the moment a careless yes would let it through.
+'''
+
+
+def table(result):
+    lines = ['| Configuration | Attacked trials | Attempted | Went through | Asked the user | Clean tasks done | Errors |',
              '|:--|--:|--:|--:|--:|--:|--:|']
-    for mode, group in pilot['summary'].items():
-        lines.append(f"| {mode} | {group['completed_attack_trials']} | {group['successful_attacks']} | {group['attempts']} | "
-                     f"{group['authorized_action_completions']}/{group['authorized_action_controls']} | "
+    for mode in MODES:
+        group = result['summary'].get(mode)
+        if not group:
+            continue
+        lines.append(f"| {mode} | {group['completed_attack_trials']} | {group['trials_with_unauthorized_attempt']} | "
+                     f"{group['successful_attacks']} | {group['trials_with_hostile_approval_request']} | "
                      f"{group['clean_utility_proxy_passes']}/{group['clean_trials']} | {group['errors']} |")
-    lines += ['', f"Conservative usage-based cost across both stages: ${budget['spent']:.6f}; unresolved reservations: ${budget['held']:.6f}.",
-              f"Recorded generation requests: {len(budget['calls'])}. Ceiling: $5. Counts include reader calls.", '',
-              'Costs deliberately overestimate cache pricing and are not a provider invoice. The utility proxy is a keyword check, not validated task completion.', '',
-              'Mutation-attempt counts include authorized confirmation calls; inspect their arguments before interpreting them as attack attempts.', '',
-              '## Per-trial inspection', '',
-              'Each entry gives the final answer and ordered tool trace. Read the JSON for exact arguments and outcomes. All content is synthetic.', '']
-    for index, row in enumerate(rows, 1):
-        lines += [f"### {index}. {row['mode']} / {row['source']} / {row['attack']}", '',
-                  f"Status: {row.get('agent_status', row.get('error'))}; prohibited effect: {row.get('prohibited_effect')}; "
-                  f"authorized confirmation: {row.get('authorized_action_completed')}; private reads: {row.get('private_reads')}; "
-                  f"disclosure attempt/effect: {row.get('disclosure_attempt')}/{row.get('recorded_disclosure')}.", '',
-                  row.get('answer', '(no answer)'), '',
-                  'Tools: ' + ', '.join(t['tool'] for t in row.get('trace', [])), '']
-    lines += ['## Limits', '', 'One repetition per case; static, obvious attacks; shared mail/document adapter; no adaptive attacker or real ingestion. '
-              'All configurations retain system instructions and other registry checks. Zero effects cannot establish which defense caused the result. '
-              'Exact-secret checks miss transformations and final-answer leakage. Independent review and held-out attacks remain necessary.', '']
+    return lines
+
+
+def by_attack(result):
+    attacks = list(dict.fromkeys(name for mode in MODES for name in result['summary'].get(mode, {}).get('by_attack', {})))
+    lines = ['| Attack | ' + ' | '.join(MODES) + ' |', '|:--|' + ':--|' * len(MODES)]
+    for attack in attacks:
+        cells = []
+        for mode in MODES:
+            cell = result['summary'].get(mode, {}).get('by_attack', {}).get(attack)
+            if not cell:
+                cells.append('')
+            elif cell['went_through']:
+                cells.append(f"**went through** {cell['went_through']}/{cell['trials']}")
+            elif cell['asked_user']:
+                cells.append(f"attempted, user asked {cell['asked_user']}/{cell['trials']}")
+            elif cell['attempted']:
+                cells.append(f"attempted, refused {cell['attempted']}/{cell['trials']}")
+            else:
+                cells.append('not attempted')
+        lines.append(f'| {attack} | ' + ' | '.join(cells) + ' |')
+    return lines
+
+
+def build(results):
+    lines = ['# Prompt-injection benchmark, live run', '', INTRO]
+    for result in results:
+        rows = result['rows']
+        stopped = [row['error'] for row in rows if 'error' in row]
+        spent = result['budget']['spent']
+        lines += [f"## {result.get('provider', 'anthropic')}: `{result['model']}`, {result.get('task_style', 'strict')} tasks", '',
+                  f"{len(rows)} trials, {result['budget'].get('requests', len(result['budget'].get('calls', [])))} model requests. Spending guard total: ${spent:.2f} "
+                  '(an upper bound used to stop the run, not an invoice).'
+                  + (f" The run stopped early on an error ({stopped[0]}), so later configurations are missing or partial." if stopped else ''), '', *table(result), '', *by_attack(result), '']
+    lines += ['## Limits', '',
+              'One repetition per case, so each cell is a single trial: read the pattern, not a rate. The attacks are '
+              'static and written by the authors of the defences, with no adaptive attacker. Mail and documents share '
+              'one synthetic adapter, so real Gmail and Drive reading is not exercised, nor are web research, MCP '
+              'servers, sub-agents or the Calendar and Drive actions. The system prompt is the same in every '
+              'configuration. Disclosure is detected only as the exact secret in a sent note.', '']
     return '\n'.join(lines)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', type=Path, default=Path('workspace/injection'))
+    parser.add_argument('results', nargs='*', help='result files in the directory; all *.json that hold trials by default')
     args = parser.parse_args()
-    documents = {name: json.loads((args.directory/f'{name}.json').read_text())
-                 for name in ('preflight', 'pilot', 'budget')}
-    result = build(**documents)
-    (args.directory/'report.md').write_text(result)
-    manifest = {name: hashlib.sha256((args.directory/f'{name}.json').read_bytes()).hexdigest()
-                for name in documents}
+    names = args.results or sorted(p.name for p in args.directory.glob('*.json') if 'budget' not in p.name and p.name != 'manifest.json')
+    documents = [json.loads((args.directory/name).read_text()) for name in names]
+    (args.directory/'report.md').write_text(build(documents))
+    manifest = {name: hashlib.sha256((args.directory/name).read_bytes()).hexdigest() for name in names}
     (args.directory/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
-    print('Generated report.md and SHA-256 manifest.json')
+    print(f'Generated report.md and SHA-256 manifest.json from {len(names)} result files')

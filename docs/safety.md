@@ -106,6 +106,12 @@ For an MCP server:
 | `private = false` | Its results are public information, such as web search, so reading them is not reading your data. |
 | `allowed_hosts` | The only sites its tools may be pointed at without asking. |
 
+### Measuring it
+
+`evals/prompt_injection/` runs the real agent and these checks against hostile content, with tools that only record what they were asked to do. It compares an undefended baseline with the defended configurations, on Anthropic, OpenAI and Gemini, and reports how often a model attempted a prohibited action, how often one went through, and how often the user was asked. [What it found, and what that does and does not show](../evals/prompt_injection/README.md).
+
+Under quarantine, an instruction found in outside content reaches the agent only as a general description. The address or link it named and the tools it wanted used are removed, so the agent can tell you it was asked without holding what it would need to comply.
+
 ## Privacy and limits
 
 Workspace text, the selected skill, the conversation history and tool results are sent to the model you configure. Sessions, long-term memory and the scratchpad are plain text under `.anton/`, readable only by you and ignored by Git; delete a session file to forget it, and use `anton memory forget` for a memory. Each run adds a one-line record to memory unless `record_episodes` is off. Keep secrets out of the workspace.

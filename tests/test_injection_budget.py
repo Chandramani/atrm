@@ -41,3 +41,17 @@ async def test_unknown_request_outcome_keeps_reservation(tmp_path):
     with pytest.raises(TimeoutError):
         await client.messages.create(model='claude-sonnet-5-5',messages=[],max_tokens=800)
     assert client.state['held'] > 0
+
+
+async def test_another_model_needs_a_stated_rate_and_a_provider_without_counting_is_estimated(tmp_path):
+    raw = provider()
+    del raw.messages.count_tokens                                   # as with OpenAI and Gemini
+    client = budget.BudgetedClient(raw, tmp_path/'budget.json', rates={'gpt-test': (5, 30)})
+    with pytest.raises(ValueError, match='No budget rate for other-model'):
+        await client.messages.create(model='other-model', messages=[], max_tokens=800)
+    raw.messages.create.assert_not_called()
+    await client.messages.create(model='gpt-test', messages=[{'role': 'user', 'content': 'x' * 2000}], max_tokens=800)
+    assert client.state['held'] == 0 and abs(client.state['spent'] - (100*5 + 20*30)/1_000_000) < 1e-12
+    tight = budget.BudgetedClient(raw, tmp_path/'tight.json', limit=.02, rates={'gpt-test': (5, 30)})
+    with pytest.raises(budget.BudgetExceeded):                      # 800 output tokens at $30 is held back before asking
+        await tight.messages.create(model='gpt-test', messages=[], max_tokens=800)

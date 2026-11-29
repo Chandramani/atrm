@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .context import ContextBuilder, ResultGate, mark_untrusted, select_tools
-from .safety import QUARANTINE, QUESTION, clean_invisible, quarantined
+from .safety import QUARANTINE, QUESTION, clean_invisible, quarantined, veil
 from .tools import Registry, Tool, encode_result, object_schema
 
 CURRENT_CALL = contextvars.ContextVar("current_call", default=None)  # the tool call being executed
@@ -341,6 +341,7 @@ class Agent:
         facts = quarantined(reply)
         if facts is None:
             return "[This content could not be read safely, so it was withheld.]"
+        facts["asks_the_reader_to"] = [veil(ask, self.registry.tools) for ask in facts["asks_the_reader_to"]]
         if self.vault is not None and "ask_reader" in self.registry.tools:
             # The original is kept where no tool can open it. A narrow question can be put to it.
             facts["source_id"] = self.vault.keep(content)
