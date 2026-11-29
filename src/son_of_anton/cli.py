@@ -12,6 +12,7 @@ from pathlib import Path
 
 import anthropic
 
+from . import providers
 from .agent import Agent, Usage, compact
 from .context import Scratchpad, scratch_tools
 from .google import TOOL_NAMES as GOOGLE_TOOLS
@@ -29,7 +30,8 @@ CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_f
 
 CONFIG_TEMPLATE = """\
 # Son of Anton settings. Paths are relative to this file.
-model = "claude-sonnet-5-5"        # any model your Anthropic account can use
+provider = "anthropic"             # or "openai", with OPENAI_API_KEY in .env and an OpenAI model below
+model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
 skills_dir = "skills"              # your own skills; three are built in
 max_steps = 20                     # model turns per task, 1 to 100
@@ -80,7 +82,7 @@ present_results = true
 # Web research: a question answered from public web pages by a separate model call that has web
 # search and none of your data. Each search is charged by Anthropic on top of the tokens used.
 web_research = true
-web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model
+web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model (with OpenAI, name one of its models or leave empty)
 web_research_max_searches = 3      # per question
 
 # Sub-agents: research handed to a worker with its own context and read-only tools.
@@ -254,7 +256,8 @@ def init(folder):
         created.append("anton.toml")
     env = folder / ".env"
     if not env.exists():
-        env.write_text("# Your Anthropic API key. This file stays on your machine.\nANTHROPIC_API_KEY=\n")
+        env.write_text("# Your model provider's API key. This file stays on your machine.\nANTHROPIC_API_KEY=\n"
+                       "# With provider = \"openai\" in anton.toml, use this one instead:\n# OPENAI_API_KEY=\n")
         env.chmod(0o600)
         created.append(".env")
     notes = folder / "workspace" / "notes"
@@ -275,16 +278,38 @@ def load_config(path):
     config = tomllib.loads(path.read_text())
     if "model" not in config:
         raise UserError(f"{path.name} has no `model`. Add one, for example model = \"claude-sonnet-5-5\".")
+    try:
+        providers.provider_of(config)
+    except ValueError as error:
+        raise UserError(f"{path.name}: {error}.") from None
     if not 1 <= config.get("max_steps", 20) <= 100:
         raise UserError("max_steps must be between 1 and 100")
     load_env(path.parent / ".env")
     return config, path.parent
 
 
-def need_key(base):
-    if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
-        raise UserError("No Anthropic API key found. Put ANTHROPIC_API_KEY=your-key in "
+def need_key(base, config):
+    entry = providers.PROVIDERS[providers.provider_of(config)]
+    if not providers.has_key(config) and not (config.get("base_url") and entry["key"] == "OPENAI_API_KEY"):
+        raise UserError(f"No {entry['name']} API key found. Put {entry['key']}=your-key in "
                         f"{base / '.env'}, or export it in your shell.")
+
+
+def model_client(config, max_retries=2, **options):
+    """The client for the configured provider. Each has `messages.create` with Anthropic's arguments."""
+    if providers.provider_of(config) == "openai":
+        return providers.OpenAIClient(base_url=config.get("base_url") or None, max_retries=max_retries, **options)
+    return anthropic.AsyncAnthropic(max_retries=max_retries, **options)
+
+
+def research_model(config):
+    """The model that reads web pages: the small Anthropic model unless told otherwise, and the
+    main model with another provider, whose small models have other names."""
+    default = "claude-haiku-5-5" if providers.provider_of(config) == "anthropic" else ""
+    return config.get("web_research_model", default) or None
+
+
+MODEL_ERRORS = (anthropic.APIError, providers.ModelError)
 
 
 def make_approver(yes):
@@ -403,8 +428,9 @@ async def doctor(args):
         print(f"{'ok  ' if ok else 'FAIL'} {label:<10} {text}")
 
     report("config", True, str(base / Path(args.config).name))
-    has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
-    report("key", has_key, "found" if has_key else f"not set: add ANTHROPIC_API_KEY to {base / '.env'}")
+    entry = providers.PROVIDERS[providers.provider_of(config)]
+    has_key = providers.has_key(config) or bool(config.get("base_url") and entry["key"] == "OPENAI_API_KEY")
+    report("key", has_key, f"found, for {entry['name']}" if has_key else f"not set: add {entry['key']} to {base / '.env'}")
     workspace = base / config.get("workspace", "workspace")
     files = sum(1 for p in workspace.rglob("*") if p.is_file()) if workspace.is_dir() else 0
     report("workspace", True, f"{workspace} ({files} files)")
@@ -435,14 +461,14 @@ async def doctor(args):
     if args.live and has_key:
         started = time.monotonic()
         try:
-            async with anthropic.AsyncAnthropic(max_retries=1) as client:
+            async with model_client(config, max_retries=1) as client:
                 reply = await client.messages.create(
                     model=config["model"], max_tokens=200,
                     messages=[{"role": "user", "content": "Reply with the single word: ready"}])
             text = " ".join(b.text for b in reply.content if b.type == "text").strip()
             report("model", bool(text), f"{config['model']} answered {text!r} in "
                                         f"{time.monotonic() - started:.1f}s")
-        except anthropic.APIError as error:
+        except MODEL_ERRORS as error:
             report("model", False, f"{config['model']}: {explain(error)}")
     elif args.live:
         print(f"skip model      {config['model']} (not tried: there is no key to call it with)")
@@ -452,6 +478,8 @@ async def doctor(args):
 
 
 def explain(error):
+    if isinstance(error, providers.ModelError):
+        return str(error)
     if isinstance(error, anthropic.AuthenticationError):
         return "the API key was rejected. Check ANTHROPIC_API_KEY."
     if isinstance(error, anthropic.NotFoundError):
@@ -716,7 +744,7 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
         async with (
             MCPConnections(config.get("mcp_servers", {}), registry, base,
                            token_store=config.get("token_store", "keychain")) as connections,
-            anthropic.AsyncAnthropic(max_retries=2, **(client_options or {})) as client,
+            model_client(config, **(client_options or {})) as client,
         ):
             context = "Your workspace is a folder of the user's files. Paths are relative to it." + google_note
             if connections.failed:
@@ -737,7 +765,7 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
             if quarantine != "off":
                 agent.enable_reader()
             if config.get("web_research", True):
-                agent.enable_web_research(config.get("web_research_model", "claude-haiku-5-5") or None,
+                agent.enable_web_research(research_model(config),
                                           config.get("web_research_max_searches", 3))
             if config.get("subagents", True):
                 agent.enable_delegation(config.get("subagent_model") or None,
@@ -762,7 +790,7 @@ async def run(args):
     if args.command == "memory":
         return memory_command(args, base)
     if args.command == "ui":
-        need_key(base)
+        need_key(base, config)
         try:
             from .server import serve
         except ImportError:
@@ -792,7 +820,7 @@ async def run(args):
         raise UserError("Session name must contain only letters, digits, underscores or hyphens")
     planning = args.command == "context"
     if not planning:
-        need_key(base)
+        need_key(base, config)
 
     quiet = getattr(args, "quiet", False)
     note = (lambda text: None) if quiet else (lambda text: print(text, file=sys.stderr))
@@ -812,7 +840,7 @@ async def run(args):
                 continue
             try:
                 result = await live.ask(task, args.skill, compact_first=args.compact)
-            except anthropic.APIError as error:
+            except MODEL_ERRORS as error:
                 raise UserError(f"{explain(error)} Progress up to the last finished step is saved "
                                 f"in session {args.session!r}.") from None
             status = result.status

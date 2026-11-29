@@ -20,7 +20,6 @@ import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
-import anthropic
 from ag_ui.core import (
     Interrupt,
     MessagesSnapshotEvent,
@@ -207,7 +206,7 @@ class Thread:
                           "cached_tokens": used.cache_read_tokens, "output_tokens": used.output_tokens + used.side_output_tokens,
                           "cost": round(cost, 4) if cost is not None else None, "status": result.status}
             self.queue.put_nowait(("finished", result))
-        except anthropic.APIError as error:
+        except cli.MODEL_ERRORS as error:
             self.queue.put_nowait(("error", cli.explain(error)))
         except asyncio.CancelledError:
             raise
@@ -246,7 +245,7 @@ class Thread:
                     yield encoder.encode(RunFinishedEvent(
                         thread_id=self.thread_id, run_id=run_id, outcome=RunFinishedSuccessOutcome(type="success"),
                         result={"status": payload.status, "steps": payload.steps},
-                        usage=[TokenUsage(provider="anthropic", model=self.live.config["model"],
+                        usage=[TokenUsage(provider=self.live.config.get("provider", "anthropic"), model=self.live.config["model"],
                                           input_tokens=used.input_tokens, output_tokens=used.output_tokens,
                                           cached_input_tokens=used.cache_read_tokens,
                                           cache_write_input_tokens=used.cache_write_tokens)]))

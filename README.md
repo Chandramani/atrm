@@ -2,7 +2,7 @@
 
 A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read Gmail, Calendar and Drive. You can separately enable approved Calendar and Drive actions; Gmail stays read-only.
 
-It is about 4,800 lines of Python with a command line, and a web interface of about 1,500 lines of React. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
+It is about 4,800 lines of Python with a command line, and a web interface of about 1,500 lines of React. You bring an API key for Anthropic or OpenAI. Other sources and actions plug in through MCP servers.
 
 ![A new chat in the web interface: conversations in a sidebar and four things to try](docs/web-ui-home.jpg)
 
@@ -23,7 +23,7 @@ anton init                       # writes anton.toml, .env and workspace/notes/s
 
 The command is `anton`; `soa` is the same command under a shorter name.
 
-Put your key in `.env` (`ANTHROPIC_API_KEY=...`), then check the setup. `--live` makes one small call to the model:
+Put your key in `.env` (`ANTHROPIC_API_KEY=...`), then check the setup. To use OpenAI instead, see [model providers](docs/reference.md#model-providers). `--live` makes one small call to the model:
 
 ```sh
 anton doctor --live

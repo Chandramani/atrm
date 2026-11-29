@@ -58,6 +58,29 @@ Design points:
 - **Injection is contained, not just discouraged.** Outside content is marked, and reading any suspends the allowlists for the rest of the session and for anything written during it. The tests use a scripted model that obeys every injected instruction, and assert that nothing it tries gets through.
 - **MCP results are sent as text.** The model reads a tool's text output, not the protocol envelope around it.
 
+## Model providers
+
+He runs on Anthropic's models by default. To use OpenAI's, set the provider and a model in `anton.toml` and put the key in `.env`:
+
+```toml
+provider = "openai"
+model = "gpt-6.2-astra"            # any model your OpenAI account can use
+web_research_model = ""            # the main model reads the pages, or name a smaller OpenAI model
+```
+
+```sh
+# .env
+OPENAI_API_KEY=...
+```
+
+`anton doctor --live` then makes one small call to check the key and the model.
+
+Everything else is the same: tools, approvals, the handling of outside content, memory, sub-agents, skills and the web interface. Conversations are saved in one format whatever the provider, so a session started on one can be continued on the other.
+
+- **What differs.** OpenAI caches a repeated prompt by itself, so there is no cache-write charge. Web research uses OpenAI's own web search. Set the prices under `[pricing]` to your model's, and `small_input` and `small_output` to those of any smaller model you name for `subagent_model` or `web_research_model`.
+- **OpenAI-compatible servers.** `base_url` points him at another server that speaks the Chat Completions API, such as a local model: `base_url = "http://localhost:11434/v1"`. No key is needed when `base_url` is set. Web research needs OpenAI itself. A model has to be good at calling tools for him to be useful.
+- **How it is built.** The agent is written against one interface, Anthropic's `messages.create`. `providers.py` presents that interface for OpenAI and translates each request and reply, so nothing else in the code knows which provider is in use.
+
 ## Settings
 
 `anton.toml`, with paths relative to the file:
