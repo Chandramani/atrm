@@ -71,12 +71,13 @@ small_input = 0.10
 small_output = 0.50
 web_search = 0.01
 
-# Google: read-only access to Gmail, Calendar and Drive. Create an OAuth client of type
+# Google: read access to Gmail, Calendar and Drive; Calendar/Drive writes are opt-in. Create an OAuth client of type
 # "Desktop app" in Google Cloud, download its JSON next to this file, then run
-# `anton login google`. Son of Anton asks Google for read-only permission and nothing else.
+# `anton login google`. The default is read-only; enable writes separately and sign in again.
 # [google]
 # credentials_file = "google_client.json"   # or: client_id = "${GOOGLE_CLIENT_ID}" and client_secret = "${GOOGLE_CLIENT_SECRET}"
 # services = ["gmail", "calendar", "drive"]
+# write_services = []              # opt in with ["calendar", "drive"], then sign in again
 # gmail_query = "label:inbox -category:promotions"   # optional: the only mail it may read
 # drive_folders = ["<folder id>"]                    # optional: the only Drive folders it may read
 

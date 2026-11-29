@@ -1,6 +1,6 @@
 # Son of Anton
 
-A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read your Gmail, Calendar and Drive without being able to change them.
+A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read Gmail, Calendar and Drive. You can separately enable approved Calendar and Drive actions; Gmail stays read-only.
 
 It is about 3,500 lines of Python with a command line and a web interface. You bring an Anthropic API key. Other sources and actions plug in through MCP servers.
 
@@ -317,9 +317,9 @@ anton logout hosted    # removes the stored sign-in
 
 Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Son of Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
 
-## Google: Gmail, Calendar and Drive, read-only
+## Google: reads and approved Calendar/Drive actions
 
-Son of Anton can read your Gmail, Google Calendar and Google Drive. It cannot send, change or delete anything in them.
+Son of Anton reads Gmail, Google Calendar and Google Drive by default. You can opt in to Calendar and Drive writes. Gmail stays read-only.
 
 ```sh
 anton login google
@@ -337,14 +337,58 @@ anton run "Find the latest pricing deck in Drive and summarise what changed"
 
 These tools never ask for approval, since they only read, so they also work in scheduled runs and for sub-agents.
 
-### Why it can only read
+### Writes are separately enabled
 
-Each of these holds without the others:
+Reads remain available without write permissions. To enable actions, use the Calendar/Drive
+checkboxes under Connections → Google, then sign in again. From the command line:
 
-1. **The permission itself is read-only.** Sign-in asks Google for `gmail.readonly`, `calendar.readonly` and `drive.readonly` and nothing else. Google rejects any write made with that token, whatever software sends it.
-2. **A broader token is refused.** If Google ever returns a token with any other permission, Son of Anton discards it without storing it. The same check runs each time the token is renewed.
-3. **The code can only send reads.** Every call to a Google data API goes through one function that sends `GET`, and only to `gmail.googleapis.com` and `www.googleapis.com`.
-4. **There is nothing to call.** No tool for sending, changing or deleting exists.
+```toml
+[google]
+credentials_file = "google_client.json"
+services = ["gmail", "calendar", "drive"]
+write_services = ["calendar", "drive"]
+```
+
+```sh
+soa login google
+```
+
+Calendar adds `calendar.events`; Drive adds `drive.file`, rather than unrestricted Drive
+write permission. Existing read-only sign-ins do not gain write tools until you consent
+again. Disabling the settings hides write tools and blocks writes immediately; sign in again
+to replace the consent with narrower scopes. Unrequested broad scopes are refused.
+
+| Tool | Action |
+|---|---|
+| `calendar_create` | Create a timed event with explicit timezone, attendees and notification choice |
+| `calendar_update` | Edit an event with the exact version (`etag`) returned by a read |
+| `calendar_cancel` | Cancel an event with a version check and explicit notifications |
+| `drive_create` | Create a text, Markdown, CSV or JSON file, or a folder |
+| `drive_update` | Replace the content/name of an app-accessible text file |
+| `drive_trash` | Move an app-accessible file or folder to recoverable trash |
+| `google_action_status` | Inspect the local record of an action without executing it |
+
+Write tools use the existing approval, provenance, outside-content, and skill restrictions.
+They ask before running unless you explicitly allowlist them. Research sub-agents cannot
+use them. Drive writes are limited to files created or explicitly made accessible to this
+OAuth app by Google; general read permission does not grant general write access. Native
+Google Docs/Sheets/Slides editing and file sharing are not included in this first version.
+
+Action IDs and outcomes are stored in `.anton/google-actions.sqlite` (private local state).
+Reuse an action ID after an error. Creates persist their resource identity before sending;
+a later invocation looks up that resource after an uncertain outcome. A missing resource
+requires review rather than a blind retry. Uncertain edits/cancellations are not replayed.
+The same exact arguments under a fresh ID are blocked for 24 hours; deliberate identical
+new actions need review of the existing record. This is exact-argument protection, not
+semantic duplicate detection across differently worded requests.
+
+**Limits:** Calendar edits use `If-Match` to avoid overwriting a changed event. Drive content
+replacement currently has no version precondition and is unsuitable for concurrently edited
+files. Folder rules are checked before writes but cannot lock external parent changes.
+Calendar invitations and inherited Drive folder access are external effects: review the
+attendee list and destination. No actual cloud writes are made by the test suite.
+
+See [Google action recovery](docs/google-actions.md) for recovery states and API contracts.
 
 ### Set it up once
 
@@ -362,7 +406,7 @@ Google requires you to use your own OAuth client, so the access is to your proje
    services = ["gmail", "calendar", "drive"]   # leave out what you do not want
    ```
 
-6. Sign in. Your browser opens Google's consent page, which lists the three "view" permissions:
+6. Sign in. Your browser opens Google's consent page. The default configuration requests read access; opted-in writes add their corresponding permissions:
 
    ```sh
    anton login google

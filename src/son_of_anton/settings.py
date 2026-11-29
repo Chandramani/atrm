@@ -179,4 +179,22 @@ def save_google(path, client, services):
         section.pop(key, None)
     section["credentials_file"] = GOOGLE_FILE
     section["services"] = services
+    if "write_services" in section:
+        section["write_services"] = [s for s in section["write_services"] if s in services]
+    path.write_text(tomlkit.dumps(document))
+
+
+def save_google_writes(path, services):
+    """Change only explicit write permissions; a new OAuth consent is still required."""
+    import tomlkit
+
+    path = Path(path)
+    document = tomlkit.parse(path.read_text())
+    section = document.get("google")
+    if section is None:
+        raise SettingsError("Connect Google first.")
+    if (not isinstance(services, list) or set(services) - {"calendar", "drive"}
+            or set(services) - set(section.get("services", GOOGLE_SERVICES))):
+        raise SettingsError("Choose writes only for connected Calendar and/or Drive services.")
+    section["write_services"] = [s for s in ("calendar", "drive") if s in services]
     path.write_text(tomlkit.dumps(document))

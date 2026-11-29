@@ -1,8 +1,8 @@
 // Connecting Google from the page: add the OAuth client once, sign in through the browser,
-// disconnect. Son of Anton only ever asks Google for permission to read.
+// disconnect, and explicitly opt in to approved Calendar/Drive writes.
 import { useState } from "react";
 
-export type GoogleStatus = { state: "not_set_up" | "signed_out" | "connected"; services: string[]; reason: string };
+export type GoogleStatus = { state: "not_set_up" | "signed_out" | "connected"; services: string[]; reason: string; write_services?: string[]; configured_writes?: string[] };
 
 const SERVICES: [string, string][] = [["gmail", "Gmail"], ["calendar", "Calendar"], ["drive", "Drive"]];
 
@@ -11,6 +11,8 @@ export function Google({ status, call, onChange }: {
 }) {
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+  const [writes, setWrites] = useState<string[] | null>(null);
+  const selectedWrites = writes ?? status?.configured_writes ?? [];
   const [wanted, setWanted] = useState<string[]>(SERVICES.map(([id]) => id));
   const [working, setWorking] = useState("");
   const [message, setMessage] = useState("");
@@ -43,7 +45,7 @@ export function Google({ status, call, onChange }: {
 
   return (
     <section>
-      <h3>Google, read-only</h3>
+      <h3>Google</h3>
       <div className="soa-conn-top">
         <span className={`soa-dot ${state === "connected" ? "soa-dot-done" : "soa-dot-idle"}`} />
         <strong>{state === "connected" ? "Connected" : state === "signed_out" ? "Set up, not signed in" : "Not connected"}</strong>
@@ -51,13 +53,13 @@ export function Google({ status, call, onChange }: {
       {state === "connected" ? (
         <>
           <div className="soa-chips">{status!.services.map((s) => <span key={s} className="soa-chip">{s}</span>)}</div>
-          <div className="soa-muted soa-google-note">He can read these and cannot send, change or delete anything in them.</div>
+          <div className="soa-muted soa-google-note">{status?.write_services?.length ? `Approved writes: ${status.write_services.join(", ")}. Gmail remains read-only.` : "Read-only access. Calendar and Drive writes can be enabled below."}</div>
           <div className="soa-conn-actions"><button className="soa-link soa-link-bad" disabled={!!working} onClick={disconnect}>Disconnect</button></div>
         </>
       ) : null}
       {state === "signed_out" ? (
         <>
-          <div className="soa-muted soa-google-note">Sign in once in your browser. He asks Google for permission to read, and nothing else.</div>
+          <div className="soa-muted soa-google-note">Sign in once in your browser. Google asks for the permissions you selected. Writes require another consent when enabled.</div>
           <button className="soa-button soa-primary soa-add" disabled={!!working} onClick={() => void signIn()}>Sign in with Google</button>
           <div className="soa-conn-actions"><button className="soa-link" disabled={!!working} onClick={() => setOpen(!open)}>{open ? "Cancel" : "Use a different client file"}</button></div>
         </>
@@ -68,6 +70,20 @@ export function Google({ status, call, onChange }: {
           {open ? null : <button className="soa-button soa-primary soa-add" onClick={() => setOpen(true)}>Connect Google</button>}
         </>
       ) : null}
+      {state === "connected" ? <div className="soa-form">
+        <strong>Allow actions</strong>
+        <div className="soa-muted">Calendar: create, edit and cancel events. Drive: create files/folders and edit or trash files available to this app. Actions ask before running unless you explicitly allowlist them.</div>
+        {(["calendar", "drive"] as const).filter((s) => status!.services.includes(s)).map((s) => <label key={s} className="soa-check">
+          <input type="checkbox" checked={selectedWrites.includes(s)} disabled={!!working}
+            onChange={(e) => setWrites(e.target.checked ? [...selectedWrites, s] : selectedWrites.filter((x) => x !== s))} />
+          {s === "calendar" ? "Calendar actions" : "Drive actions (files accessible to this app)"}
+        </label>)}
+        <button className="soa-button" disabled={!!working} onClick={() => void attempt("Saving permissions…", async () => {
+          await call("/api/google/permissions", "POST", { write_services: selectedWrites });
+          await call("/api/google/login", "POST");
+          setWrites(null);
+        })}>Save permissions and sign in again</button>
+      </div> : null}
       {open && state !== "connected" ? (
         <div className="soa-form">
           <ol className="soa-steps">

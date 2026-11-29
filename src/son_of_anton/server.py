@@ -649,7 +649,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             services = [name for name in client.services() if name in wanted]
         except (auth.LoginRequired, ValueError, KeyError) as error:  # such as a token that can do more than read
             return {"state": "signed_out", "services": [], "reason": str(error)}
-        return {"state": "connected" if services else "signed_out", "services": services, "reason": ""}
+        return {"state": "connected" if services else "signed_out", "services": services, "reason": "",
+                "write_services": client.writable(), "configured_writes": section.get("write_services", [])}
 
     signing_in = asyncio.Lock()
 
@@ -673,8 +674,14 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         return JSONResponse({**google_status(), "busy": busy})
 
     @guarded
+    async def google_permissions(request):
+        settings.save_google_writes(config_path, (await request.json()).get("write_services", []))
+        busy = await apply_settings()
+        return JSONResponse({**google_status(), "busy": busy})
+
+    @guarded
     async def google_sign_in(request):
-        """Sign in through the browser on this machine, asking Google for read-only access."""
+        """Sign in through the browser on this machine, asking only for the configured read and write permissions."""
         from .auth import DEFAULT_PORT, LoginRequired
         from .google import wanted_scopes
 
@@ -724,6 +731,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
                             Route("/api/google", google, methods=["GET", "POST", "DELETE", "OPTIONS"]),
                             Route("/api/google/login", google_sign_in, methods=["POST", "OPTIONS"]),
+                            Route("/api/google/permissions", google_permissions, methods=["POST", "OPTIONS"]),
                             Route("/api/connections", connections, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/connections/test", test_connection, methods=["POST", "OPTIONS"]),
                             Route("/api/connections/{name}/login", sign_in, methods=["POST", "OPTIONS"]),

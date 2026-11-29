@@ -1,13 +1,6 @@
-"""Read-only access to Gmail, Google Calendar and Google Drive.
+"""Google reads by default, with explicitly enabled Calendar and Drive writes.
 
-Read-only is enforced three ways, each of which would hold without the others:
-
-1. Sign-in asks Google for the three `.readonly` scopes and nothing else, and a token that
-   comes back with any other scope is refused and never stored. Google itself then rejects
-   any write made with the token.
-2. Every call to a Google data API goes through one method that can only send GET, and only to
-   the Google API hosts listed here.
-3. There are no tools here that send, change or delete anything.
+Gmail remains read-only. Write tools also pass through the normal approval boundary.
 """
 
 import asyncio
@@ -38,6 +31,10 @@ SCOPES = {
     "gmail": "https://www.googleapis.com/auth/gmail.readonly",
     "calendar": "https://www.googleapis.com/auth/calendar.readonly",
     "drive": "https://www.googleapis.com/auth/drive.readonly",
+}
+WRITE_SCOPES = {
+    "calendar": "https://www.googleapis.com/auth/calendar.events",
+    "drive": "https://www.googleapis.com/auth/drive.file",
 }
 KEY = "google:tokens"
 EXPORTS = {  # Google's own document types are exported as text
@@ -72,7 +69,11 @@ def wanted_scopes(config):
     unknown = sorted(set(services) - set(SCOPES))
     if unknown or not services:
         raise ValueError(f"[google] services must be chosen from {', '.join(SCOPES)}")
-    return [SCOPES[name] for name in SCOPES if name in services]
+    writes = config.get("write_services", [])
+    if not isinstance(writes, list) or set(writes) - set(WRITE_SCOPES) or set(writes) - set(services):
+        raise ValueError("[google] write_services must be calendar and/or drive, also enabled in services")
+    return ([SCOPES[name] for name in SCOPES if name in services]
+            + [WRITE_SCOPES[name] for name in WRITE_SCOPES if name in writes])
 
 
 def check_read_only(granted):
@@ -87,12 +88,16 @@ def check_read_only(granted):
 
 
 class GoogleClient:
-    """Holds the sign-in and makes GET requests to Google's APIs."""
+    """Holds sign-in; restricts data requests to Google and opted-in capabilities."""
 
-    def __init__(self, store, client_id, client_secret, http=None, clock=time.time):
+    def __init__(self, store, client_id, client_secret, http=None, clock=time.time, write_services=(), write_policy=None):
         self.store, self.client_id, self.client_secret = store, client_id, client_secret
         self.http = http or httpx2.AsyncClient(timeout=30)
         self.clock = clock
+        self.write_services = set(write_services)
+        self.write_policy = write_policy or (lambda: self.write_services)
+        if self.write_services - set(WRITE_SCOPES):
+            raise ValueError("Only Calendar and Drive writes are supported")
 
     def saved(self):
         raw = self.store.get(KEY)
@@ -100,7 +105,25 @@ class GoogleClient:
 
     def services(self):
         saved = self.saved()
-        return check_read_only(saved["scope"]) if saved else []
+        if not saved:
+            return []
+        self.check_scopes(saved["scope"])
+        return [name for name, scope in SCOPES.items() if scope in saved["scope"].split()]
+
+    def check_scopes(self, granted):
+        # A disabled write setting hides tools immediately, even before a narrower re-login.
+        # Saved, previously consented narrow write scopes remain recognizable for reads.
+        scopes = set(granted.split())
+        if scopes - set(SCOPES.values()) - set(WRITE_SCOPES.values()):
+            check_read_only(granted)
+
+    def writable(self):
+        saved = self.saved()
+        if not saved:
+            return []
+        self.check_scopes(saved["scope"])
+        return [name for name in WRITE_SCOPES if name in self.write_services and name in self.write_policy()
+                and WRITE_SCOPES[name] in saved["scope"].split()]
 
     async def _token_request(self, fields):
         response = await self.http.post(TOKEN_URL, data={
@@ -113,7 +136,10 @@ class GoogleClient:
 
     def _keep(self, data, refresh_token=None, scope=None):
         granted = data.get("scope") or scope or ""
-        check_read_only(granted)  # before anything is stored
+        allowed = set(SCOPES.values()) | {WRITE_SCOPES[name] for name in self.write_services}
+        if set(granted.split()) - allowed:
+            raise LoginRequired("Google granted more than read-only access or the configured write permissions; "
+                                "sign-in was discarded. Sign in again with only the configured permissions.")
         self.store.set(KEY, json.dumps({
             "access_token": data["access_token"],
             "refresh_token": data.get("refresh_token") or refresh_token,
@@ -134,7 +160,8 @@ class GoogleClient:
         })
         listening = asyncio.create_task(wait_for_callback(port))
         await asyncio.sleep(0.05)  # be listening before the browser can redirect back
-        say(f"Opening your browser to sign in to Google (read-only). If it does not open, visit:\n  {url}")
+        mode = "approved Calendar/Drive writes enabled" if self.write_services else "read-only"
+        say(f"Opening your browser to sign in to Google ({mode}). If it does not open, visit:\n  {url}")
         (open_browser or webbrowser.open)(url)
         result = await listening
         if result.state != state:
@@ -166,22 +193,41 @@ class GoogleClient:
         return data["access_token"]
 
     async def get(self, url, params=None, raw=False):
-        """The only way this module talks to a Google data API. It can only read."""
+        return await self.request("GET", url, params=params, raw=raw)
+
+    async def request(self, method, url, params=None, raw=False, **kwargs):
+        """No redirects or write requests outside the narrow Calendar/Drive paths."""
         if urlsplit(url).scheme != "https" or urlsplit(url).hostname not in API_HOSTS:
             raise GoogleError(f"refused: {url} is not a Google API address")
-        response = await self.http.request("GET", url, params=params, headers={
-            "Authorization": "Bearer " + await self.access_token()})
-        if response.status_code >= 400:
+        import re
+
+        parsed = urlsplit(url)
+        if parsed.username or parsed.password or parsed.port not in (None, 443):
+            raise GoogleError("refused: invalid Google API address")
+        if method != "GET":
+            calendar = (parsed.hostname == "www.googleapis.com" and
+                        re.fullmatch(r"/calendar/v3/calendars/[^/]+/events(?:/[^/]+)?", parsed.path))
+            drive = (parsed.hostname == "www.googleapis.com" and
+                     re.fullmatch(r"/(?:upload/)?drive/v3/files(?:/[^/]+)?", parsed.path))
+            service = "calendar" if calendar else "drive" if drive else None
+            if method not in ("POST", "PATCH", "DELETE") or service not in self.writable():
+                raise GoogleError("Write access is not enabled for this Google endpoint")
+        headers = {**kwargs.pop("headers", {}), "Authorization": "Bearer " + await self.access_token()}
+        response = await self.http.request(method, url, params=params, headers=headers,
+                                           follow_redirects=False, **kwargs)
+        if response.status_code >= 300:
             try:
                 detail = response.json()["error"]["message"]
             except (ValueError, KeyError, TypeError):
                 detail = response.text[:200]
-            raise GoogleError(f"Google answered {response.status_code}: {detail}")
+            error = GoogleError(f"Google answered {response.status_code}: {detail}")
+            error.status = response.status_code
+            raise error
         if raw:
             if len(response.content) > MAX_DOWNLOAD:
                 raise GoogleError(f"the file is larger than {MAX_DOWNLOAD // 1_000_000} MB")
             return response.content
-        return response.json()
+        return response.json() if response.content else {}
 
 
 # ---------------------------------------------------------------------------- Gmail
@@ -308,7 +354,7 @@ def when(value, now, end_of_day=False):
 def event(item):
     start, end = item.get("start", {}), item.get("end", {})
     return {
-        "id": item.get("id"), "title": item.get("summary", "(no title)"),
+        "id": item.get("id"), "etag": item.get("etag", ""), "title": item.get("summary", "(no title)"),
         "start": start.get("dateTime") or start.get("date"), "end": end.get("dateTime") or end.get("date"),
         "all_day": "date" in start, "location": item.get("location", ""),
         "organizer": item.get("organizer", {}).get("email", ""),
@@ -454,10 +500,15 @@ TOOL_NAMES = ("gmail_search", "gmail_read", "gmail_thread", "calendar_events", "
               "drive_search", "drive_read")
 
 
-def google_tools(registry, google, services, gmail_query="", drive_folders=()):
+def google_tools(registry, google, services, gmail_query="", drive_folders=(), action_path=None):
     """Register the read tools for the services the sign-in covers. Returns their names."""
     before = set(registry.tools)
     options = {"gmail": {"scope": gmail_query}, "calendar": {}, "drive": {"folders": tuple(drive_folders)}}
     for name in services:
         BUILDERS[name](registry, google, **options[name])
+    if action_path and google.writable():
+        from .google_actions import google_write_tools
+
+        google_write_tools(registry, google, action_path,
+                           [name for name in google.writable() if name in services], drive_folders)
     return sorted(set(registry.tools) - before)
