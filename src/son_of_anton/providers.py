@@ -11,6 +11,8 @@ OpenAI is spoken to over its REST API with the HTTP client already used elsewher
   calls over Chat Completions when they reason, which they do by default.
 - With `base_url` set, it uses Chat Completions, the API that OpenAI-compatible servers offer.
 - Web research uses the Responses API with OpenAI's web search tool.
+
+Gemini is spoken to over its generateContent REST API, with Google Search for web research.
 """
 
 import asyncio
@@ -23,8 +25,14 @@ import httpx2
 PROVIDERS = {
     "anthropic": {"name": "Anthropic", "key": "ANTHROPIC_API_KEY", "other_keys": ("ANTHROPIC_AUTH_TOKEN",)},
     "openai": {"name": "OpenAI", "key": "OPENAI_API_KEY", "other_keys": ()},
+    "gemini": {"name": "Gemini", "key": "GEMINI_API_KEY", "other_keys": ("GOOGLE_API_KEY",)},
 }
 OPENAI_URL = "https://api.openai.com/v1"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
+# Gemini signs each tool call and wants the signature back with it. One made by another provider,
+# or before a restart, has none; Google documents this value for exactly that case.
+NO_SIGNATURE = "skip_thought_signature_validator"
+BROKEN_REPLIES = ("MALFORMED_RESPONSE", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "OTHER")
 
 
 class ModelError(Exception):
@@ -245,16 +253,16 @@ class OpenAIMessages:
         return body
 
 
-class OpenAIClient:
-    """Stands where anthropic.AsyncAnthropic does: an async context manager with `.messages.create`."""
+class RestClient:
+    """Stands where anthropic.AsyncAnthropic does: an async context manager with `.messages.create`.
+    Requests that fail for a passing reason are tried again; the rest are explained."""
 
-    def __init__(self, api_key=None, base_url=None, max_retries=2, http=None, pause=asyncio.sleep):
-        self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
-        self.base_url = (base_url or OPENAI_URL).rstrip("/")
-        self.compatible = self.base_url != OPENAI_URL  # another server that speaks Chat Completions
+    key_name = ""
+
+    def __init__(self, base_url, max_retries=2, http=None, pause=asyncio.sleep):
+        self.base_url = base_url.rstrip("/")
         self.max_retries, self.pause = max_retries, pause
         self.http = http or httpx2.AsyncClient(timeout=httpx2.Timeout(600, connect=15))
-        self.messages = OpenAIMessages(self)
 
     async def __aenter__(self):
         return self
@@ -262,11 +270,20 @@ class OpenAIClient:
     async def __aexit__(self, *args):
         await self.http.aclose()
 
+    def headers(self):
+        return {}
+
+    def passing(self, status, detail):
+        """Whether waiting and asking again could help."""
+        return status >= 500 or status == 429
+
+    def explain(self, status, detail):
+        return explain(status, detail, self.key_name)
+
     async def post(self, path, body):
-        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         for attempt in range(self.max_retries + 1):
             try:
-                reply = await self.http.post(self.base_url + path, json=body, headers=headers)
+                reply = await self.http.post(self.base_url + path, json=body, headers=self.headers())
             except httpx2.HTTPError as error:
                 if attempt < self.max_retries:
                     await self.pause(2 ** attempt)
@@ -276,13 +293,164 @@ class OpenAIClient:
                 return reply.json()
             try:
                 detail = reply.json().get("error") or {}
-            except ValueError:
+            except (ValueError, AttributeError):
                 detail = {}
             if not isinstance(detail, dict):
                 detail = {"message": str(detail)}
-            retry = reply.status_code >= 500 or (reply.status_code == 429 and detail.get("code") != "insufficient_quota")
-            if retry and attempt < self.max_retries:
+            if self.passing(reply.status_code, detail) and attempt < self.max_retries:
                 await self.pause(2 ** attempt)
                 continue
-            raise ModelError(explain(reply.status_code, detail, "OPENAI_API_KEY"))
+            raise ModelError(self.explain(reply.status_code, detail))
         raise ModelError("the provider did not answer.")  # not reached: the loop returns or raises
+
+
+class OpenAIClient(RestClient):
+    key_name = "OPENAI_API_KEY"
+
+    def __init__(self, api_key=None, base_url=None, **options):
+        super().__init__(base_url or OPENAI_URL, **options)
+        self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
+        self.compatible = self.base_url != OPENAI_URL  # another server that speaks Chat Completions
+        self.messages = OpenAIMessages(self)
+
+    def headers(self):
+        return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+
+    def passing(self, status, detail):
+        return status >= 500 or (status == 429 and detail.get("code") != "insufficient_quota")
+
+
+# ------------------------------------------------------------------------ Gemini
+
+def to_gemini_contents(messages, signatures):
+    """A conversation in Anthropic's shape as Gemini contents. A tool result names its tool, so
+    the names are looked up from the calls earlier in the conversation."""
+    names, contents = {}, []
+    for message in messages:
+        role, content = message["role"], message["content"]
+        if isinstance(content, str):
+            parts = [{"text": content}] if content else []
+        elif role == "assistant":
+            parts, first = [], True
+            for block in content:
+                if block.get("type") == "text" and block.get("text"):
+                    parts.append({"text": block["text"]})
+                elif block.get("type") == "tool_use":
+                    names[block["id"]] = block["name"]
+                    part = {"functionCall": {"name": block["name"], "args": block.get("input") or {}, "id": block["id"]}}
+                    signature = signatures.get(block["id"]) or (NO_SIGNATURE if first else None)
+                    if signature:
+                        part["thoughtSignature"] = signature
+                    parts.append(part)
+                    first = False
+        else:
+            parts = [{"functionResponse": {"name": names.get(block["tool_use_id"], "tool"), "id": block["tool_use_id"],
+                                           "response": {"result": text_of(block.get("content") or "")}}}
+                     for block in content if block.get("type") == "tool_result"]
+            parts += [{"text": block["text"]} for block in content if block.get("type") == "text" and block.get("text")]
+        if parts:
+            contents.append({"role": "model" if role == "assistant" else "user", "parts": parts})
+    return contents
+
+
+def to_gemini_tools(tools):
+    declared = [{"name": tool["name"], "description": tool.get("description", ""),
+                 "parametersJsonSchema": tool.get("input_schema") or {"type": "object", "properties": {}}}
+                for tool in tools or [] if "input_schema" in tool]
+    return [{"functionDeclarations": declared}] if declared else []
+
+
+def from_gemini(data, signatures):
+    """A generateContent reply in Anthropic's shape. Each tool call's signature is remembered,
+    to be sent back with the call on the next request."""
+    candidate = (data.get("candidates") or [{}])[0]
+    blocks = []
+    for part in (candidate.get("content") or {}).get("parts") or []:
+        if part.get("thought"):
+            continue  # a summary of the model's reasoning, not part of the answer
+        if part.get("text"):
+            blocks.append(Part(type="text", text=part["text"]))
+        elif "functionCall" in part:
+            call = part["functionCall"]
+            identifier = call.get("id") or f"call_{os.urandom(8).hex()}"
+            if part.get("thoughtSignature"):
+                signatures[identifier] = part["thoughtSignature"]
+            arguments = call.get("args") if isinstance(call.get("args"), dict) else {}
+            blocks.append(Part(type="tool_use", id=identifier, name=call.get("name", ""), input=arguments))
+    grounding = candidate.get("groundingMetadata") or {}
+    cited = [{"type": "web_search_result_location", "url": chunk["web"]["uri"], "title": chunk["web"].get("title") or ""}
+             for chunk in grounding.get("groundingChunks") or [] if (chunk.get("web") or {}).get("uri")]
+    texts = [block for block in blocks if block["type"] == "text"]
+    if cited and texts:
+        texts[-1]["citations"] = cited
+    finish = candidate.get("finishReason")
+    if any(block["type"] == "tool_use" for block in blocks):
+        reason = "tool_use"
+    elif finish == "MAX_TOKENS":
+        reason = "max_tokens"
+    elif finish in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION") or (data.get("promptFeedback") or {}).get("blockReason"):
+        reason = "refusal"
+    else:
+        reason = "end_turn"
+    used = data.get("usageMetadata") or {}
+    output = (used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0)  # reasoning is charged as output
+    return SimpleNamespace(content=blocks, stop_reason=reason,
+                           usage=usage_of(used.get("promptTokenCount") or 0, output, used.get("cachedContentTokenCount") or 0,
+                                          len(grounding.get("webSearchQueries") or [])))
+
+
+class GeminiMessages:
+    def __init__(self, owner):
+        self.owner = owner
+
+    async def create(self, *, model, max_tokens, messages, system="", tools=None, **ignored):
+        """Anthropic's `messages.create`, answered by Gemini."""
+        body = {"contents": to_gemini_contents(messages, self.owner.signatures), "generationConfig": {"maxOutputTokens": max_tokens}}
+        if system:
+            body["systemInstruction"] = {"parts": [{"text": system}]}
+        search = next((tool for tool in tools or [] if str(tool.get("type", "")).startswith("web_search")), None)
+        if search:
+            body["tools"] = [{"google_search": {}}]
+            if search.get("allowed_domains"):  # Google Search takes no list of sites, so the question carries it
+                body["contents"][0]["parts"][0]["text"] += "\n\nUse only these sites: " + ", ".join(search["allowed_domains"]) + "."
+        else:
+            offered = to_gemini_tools(tools)
+            if offered:
+                body["tools"] = offered
+        # Gemini now and then answers 200 with nothing in it, marked as malformed. Asking again
+        # usually works, so that is done here and not left to the user.
+        for attempt in range(self.owner.max_retries + 1):
+            data = await self.owner.post(f"/models/{model}:generateContent", body)
+            candidate = (data.get("candidates") or [{}])[0]
+            empty = not (candidate.get("content") or {}).get("parts")
+            if not (empty and candidate.get("finishReason") in BROKEN_REPLIES):
+                return from_gemini(data, self.owner.signatures)
+            if attempt < self.owner.max_retries:
+                await self.owner.pause(1)
+        raise ModelError(f"the model returned an unusable reply ({candidate.get('finishReason')}) "
+                         f"{self.owner.max_retries + 1} times in a row. Try again.")
+
+
+class GeminiClient(RestClient):
+    key_name = "GEMINI_API_KEY"
+
+    def __init__(self, api_key=None, base_url=None, **options):
+        super().__init__(base_url or GEMINI_URL, **options)
+        self.api_key = api_key if api_key is not None else (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", ""))
+        self.signatures = {}  # tool call id -> the signature Gemini gave with it
+        self.messages = GeminiMessages(self)
+
+    def headers(self):
+        return {"x-goog-api-key": self.api_key}
+
+    def explain(self, status, detail):
+        said, kind = detail.get("message") or "", detail.get("status") or ""
+        if "API key" in said or kind in ("UNAUTHENTICATED", "PERMISSION_DENIED"):
+            return f"the API key was rejected. Check {self.key_name}."
+        if status == 404:
+            return "the model was not found. Set `model` in anton.toml to one your account can use."
+        if status == 429:
+            return "rate limited, or the account is over its quota. Wait a moment, or check the plan for this key."
+        if "exceeds the maximum number of tokens" in said:
+            return "the conversation is too long for this model. Start a new one, or lower compact_at_tokens."
+        return f"the provider answered {status}: {said or kind or 'no detail'}"

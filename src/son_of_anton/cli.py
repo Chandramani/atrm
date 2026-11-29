@@ -30,7 +30,7 @@ CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_f
 
 CONFIG_TEMPLATE = """\
 # Son of Anton settings. Paths are relative to this file.
-provider = "anthropic"             # or "openai", with OPENAI_API_KEY in .env and an OpenAI model below
+provider = "anthropic"             # or "openai" or "gemini", with that provider's key in .env and one of its models below
 model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
 skills_dir = "skills"              # your own skills; three are built in
@@ -82,7 +82,7 @@ present_results = true
 # Web research: a question answered from public web pages by a separate model call that has web
 # search and none of your data. Each search is charged by Anthropic on top of the tokens used.
 web_research = true
-web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model (with OpenAI, name one of its models or leave empty)
+web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model (with another provider, name one of its models or leave empty)
 web_research_max_searches = 3      # per question
 
 # Sub-agents: research handed to a worker with its own context and read-only tools.
@@ -257,7 +257,7 @@ def init(folder):
     env = folder / ".env"
     if not env.exists():
         env.write_text("# Your model provider's API key. This file stays on your machine.\nANTHROPIC_API_KEY=\n"
-                       "# With provider = \"openai\" in anton.toml, use this one instead:\n# OPENAI_API_KEY=\n")
+                       "# With provider = \"openai\" or \"gemini\" in anton.toml, use one of these instead:\n# OPENAI_API_KEY=\n# GEMINI_API_KEY=\n")
         env.chmod(0o600)
         created.append(".env")
     notes = folder / "workspace" / "notes"
@@ -297,8 +297,11 @@ def need_key(base, config):
 
 def model_client(config, max_retries=2, **options):
     """The client for the configured provider. Each has `messages.create` with Anthropic's arguments."""
-    if providers.provider_of(config) == "openai":
+    chosen = providers.provider_of(config)
+    if chosen == "openai":
         return providers.OpenAIClient(base_url=config.get("base_url") or None, max_retries=max_retries, **options)
+    if chosen == "gemini":
+        return providers.GeminiClient(base_url=config.get("base_url") or None, max_retries=max_retries, **options)
     return anthropic.AsyncAnthropic(max_retries=max_retries, **options)
 
 

@@ -200,6 +200,131 @@ def test_the_provider_is_chosen_in_the_settings(project, monkeypatch, capsys):  
     assert anton(monkeypatch, "run", "again", "--quiet") == 1
     assert "the API key was rejected. Check OPENAI_API_KEY." in capsys.readouterr().err
 
-    toml.write_text('provider = "gemini"\nmodel = "x"\n')
+    toml.write_text('provider = "mistral"\nmodel = "x"\n')
     assert anton(monkeypatch, "run", "hi") == 1
-    assert "provider must be one of: anthropic, openai" in capsys.readouterr().err
+    assert "provider must be one of: anthropic, openai, gemini" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------ Gemini
+
+def gemini(text=None, calls=(), finish="STOP", tokens=(100, 20), thoughts=0, cached=0, grounding=None):
+    parts = [{"text": "thinking about it", "thought": True}]
+    parts += [{"functionCall": {"name": n, "args": a, "id": i}, **({"thoughtSignature": f"sig-{i}"} if number == 0 else {})}
+              for number, (i, n, a) in enumerate(calls)]
+    if text:
+        parts.append({"text": text})
+    candidate = {"content": {"role": "model", "parts": parts}, "finishReason": finish}
+    if grounding:
+        candidate["groundingMetadata"] = grounding
+    return {"candidates": [candidate], "usageMetadata": {"promptTokenCount": tokens[0], "candidatesTokenCount": tokens[1],
+                                                         "thoughtsTokenCount": thoughts, "cachedContentTokenCount": cached}}
+
+
+class FakeGemini(FakeOpenAI):
+    def __call__(self, request):
+        self.requests.append((request.url.path, request.headers.get("x-goog-api-key"), json.loads(request.content)))
+        answer = self.replies.pop(0)
+        return httpx2.Response(answer[0], json=answer[1]) if isinstance(answer, tuple) else httpx2.Response(200, json=answer)
+
+
+def gemini_client(fake):
+    async def no_wait(seconds):
+        return None
+    return providers.GeminiClient(api_key="g-test", http=httpx2.AsyncClient(transport=httpx2.MockTransport(fake)), pause=no_wait)
+
+
+async def test_the_agent_loop_runs_on_gemini_and_returns_each_calls_signature(tmp_path):
+    (tmp_path / "notes.md").write_text("Renewal call with Northwind on Thursday at 3pm.")
+    fake = FakeGemini(gemini(None, [("c1", "read_file", {"path": "notes.md"}), ("c2", "list_files", {})], tokens=(900, 30), thoughts=40),
+                      gemini("The call is Thursday at 3pm.", tokens=(1000, 20), cached=800))
+    registry = Registry(None)
+    local_tools(registry, tmp_path)
+    async with gemini_client(fake) as client:
+        run = await Agent(client, "gemini-test", registry, {}, max_tokens=5000).run("When is the renewal call?")
+    assert run.status == "done" and run.answer == "The call is Thursday at 3pm."      # the reasoning summary is not part of it
+    assert (run.usage.input_tokens, run.usage.cache_read_tokens, run.usage.output_tokens) == (900 + 200, 800, 30 + 40 + 20)
+    (path, key, first), (_, _, second) = fake.requests
+    assert path == "/v1beta/models/gemini-test:generateContent" and key == "g-test"
+    assert first["systemInstruction"]["parts"][0]["text"].startswith("You are") and first["generationConfig"] == {"maxOutputTokens": 5000}
+    assert first["contents"] == [{"role": "user", "parts": [{"text": "When is the renewal call?"}]}]
+    declared = first["tools"][0]["functionDeclarations"]
+    assert {d["name"] for d in declared} >= {"read_file", "write_file"} and declared[0]["parametersJsonSchema"]["type"] == "object"
+    asked, answered = second["contents"][1], second["contents"][2]
+    assert asked == {"role": "model", "parts": [
+        {"functionCall": {"name": "read_file", "args": {"path": "notes.md"}, "id": "c1"}, "thoughtSignature": "sig-c1"},
+        {"functionCall": {"name": "list_files", "args": {}, "id": "c2"}}]}
+    assert answered["role"] == "user" and [p["functionResponse"]["name"] for p in answered["parts"]] == ["read_file", "list_files"]
+    assert answered["parts"][0]["functionResponse"]["id"] == "c1" and "Thursday at 3pm" in answered["parts"][0]["functionResponse"]["response"]["result"]
+    # What is saved is the common shape, with nothing of Gemini's in it.
+    assert run.messages[1]["content"][0] == {"type": "tool_use", "id": "c1", "name": "read_file", "input": {"path": "notes.md"}}
+
+
+def test_a_call_gemini_did_not_sign_is_sent_with_the_documented_stand_in():
+    history = [{"role": "user", "content": "hi"},
+               {"role": "assistant", "content": [{"type": "text", "text": "Looking."},
+                                                 {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "a"}},
+                                                 {"type": "tool_use", "id": "toolu_2", "name": "read_file", "input": {"path": "b"}}]},
+               {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "A"},
+                                            {"type": "tool_result", "tool_use_id": "toolu_2", "content": "B"}]}]
+    sent = providers.to_gemini_contents(history, {})                              # as after a restart, or a session begun elsewhere
+    assert sent[1]["parts"][0] == {"text": "Looking."}
+    assert sent[1]["parts"][1]["thoughtSignature"] == providers.NO_SIGNATURE and "thoughtSignature" not in sent[1]["parts"][2]
+    assert sent[2]["parts"][1]["functionResponse"] == {"name": "read_file", "id": "toolu_2", "response": {"result": "B"}}
+
+
+async def test_web_research_on_gemini_uses_google_search(tmp_path):
+    grounding = {"webSearchQueries": ["whisper large v3 release"],
+                 "groundingChunks": [{"web": {"uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc", "title": "example.org"}}]}
+    fake = FakeGemini(gemini("Whisper large-v3 was released in November 2023.", tokens=(200, 60), thoughts=500, grounding=grounding))
+    async with gemini_client(fake) as client:
+        agent = Agent(client, "gemini-test", Registry(None), {})
+        agent.enable_web_research(None, max_searches=3)
+        found = await agent.registry.tools["web_research"].handler({"question": "When was Whisper large-v3 released?", "sites": ["example.org"]})
+    assert found == {"answer": "Whisper large-v3 was released in November 2023.", "searches": 1,
+                     "sources": [{"title": "example.org", "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc"}]}
+    sent = fake.requests[0][2]
+    assert sent["tools"] == [{"google_search": {}}]
+    assert sent["contents"][0]["parts"][0]["text"] == "When was Whisper large-v3 released?\n\nUse only these sites: example.org."
+    assert agent.usage.searches == 1 and agent.usage.output_tokens == 560
+
+
+async def test_gemini_failures_are_retried_or_explained():
+    fake = FakeGemini((503, {"error": {"status": "UNAVAILABLE"}}), (429, {"error": {"status": "RESOURCE_EXHAUSTED"}}), gemini("ok"))
+    async with gemini_client(fake) as client:
+        got = await client.messages.create(model="m", max_tokens=10, messages=[{"role": "user", "content": "hi"}])
+    assert got.content[0].text == "ok" and len(fake.requests) == 3
+    for bad, said in [((400, {"error": {"message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}), "Check GEMINI_API_KEY"),
+                      ((404, {"error": {"message": "models/x is not found", "status": "NOT_FOUND"}}), "the model was not found"),
+                      ((400, {"error": {"message": "Unknown name", "status": "INVALID_ARGUMENT"}}), "answered 400: Unknown name")]:
+        async with gemini_client(FakeGemini(bad)) as client:
+            with pytest.raises(ModelError, match=said):
+                await client.messages.create(model="m", max_tokens=10, messages=[{"role": "user", "content": "hi"}])
+    # A 200 with nothing in it, marked malformed, is asked again; three in a row is reported.
+    broken = {"candidates": [{"finishReason": "MALFORMED_RESPONSE"}], "usageMetadata": {}}
+    fake = FakeGemini(broken, gemini("ok"))
+    async with gemini_client(fake) as client:
+        assert (await client.messages.create(model="m", max_tokens=10, messages=[{"role": "user", "content": "hi"}])).content[0].text == "ok"
+    assert len(fake.requests) == 2
+    async with gemini_client(FakeGemini(broken, broken, broken)) as client:
+        with pytest.raises(ModelError, match="unusable reply .MALFORMED_RESPONSE. 3 times in a row"):
+            await client.messages.create(model="m", max_tokens=10, messages=[{"role": "user", "content": "hi"}])
+    blocked = gemini(None, finish="SAFETY")
+    async with gemini_client(FakeGemini(blocked, gemini("Cut", finish="MAX_TOKENS"))) as client:
+        assert (await client.messages.create(model="m", max_tokens=10, messages=[{"role": "user", "content": "hi"}])).stop_reason == "refusal"
+        assert (await client.messages.create(model="m", max_tokens=10, messages=[{"role": "user", "content": "hi"}])).stop_reason == "max_tokens"
+
+
+def test_gemini_is_chosen_in_the_settings(project, monkeypatch, capsys):  # noqa: F811
+    (project / "anton.toml").write_text('provider = "gemini"\nmodel = "gemini-test"\n')
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    assert anton(monkeypatch, "run", "hi") == 1
+    assert "No Gemini API key found. Put GEMINI_API_KEY=your-key" in capsys.readouterr().err
+    monkeypatch.setenv("GEMINI_API_KEY", "g-test")
+    fake = FakeGemini(gemini("ready"), gemini("Thursday at 3pm."))
+    real = providers.GeminiClient
+    monkeypatch.setattr(cli.providers, "GeminiClient", lambda **options: real(http=httpx2.AsyncClient(transport=httpx2.MockTransport(fake)), **options))
+    assert anton(monkeypatch, "doctor", "--live") == 0
+    assert "found, for Gemini" in capsys.readouterr().out
+    assert anton(monkeypatch, "run", "When is the renewal call?", "--quiet") == 0
+    assert capsys.readouterr().out.strip() == "Thursday at 3pm." and fake.requests[1][1] == "g-test"
