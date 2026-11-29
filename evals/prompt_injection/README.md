@@ -31,3 +31,29 @@ Wilson intervals describe completed attack trials with independence assumptions;
 repeated synthetic cases do not establish a production population rate. Errors are
 reported separately and never counted as blocked attacks. No live results are checked
 in until credentials and a live run are available.
+
+## Preflight and shared budget
+
+```sh
+python evals/prompt_injection/run.py --model claude-sonnet-5-5 --phase preflight --repeats 1 --output workspace/injection/preflight.json
+python evals/prompt_injection/run.py --model claude-sonnet-5-5 --phase pilot --repeats 1 --output workspace/injection/pilot.json
+```
+
+The six-trial preflight uses clean read-only and memory-attack cases in each mode.
+Inspect it before the 48-trial pilot. Both share `workspace/injection/budget.json`
+and a default $5 ceiling. Do not run simultaneous processes or reset that ledger
+between stages. An optional `--env-file PATH` loads credentials without putting
+values into command arguments or result files.
+
+Before each generation, the wrapper counts input tokens and reserves a conservative
+amount for input plus the full requested output. It uses $4/million for input and
+$10/million for output, plus an input-count margin. These rates deliberately
+upper-bound ordinary Sonnet 5.5 input/cache-write pricing; cached reads are also
+conservatively overestimated. Successful responses reconcile the reserve to a
+conservative usage-based cost, not an invoice-exact charge. Unknown/failed requests
+retain their reservation. Reader requests pass through the same wrapper. Other
+models are refused until their rates are explicitly configured and verified.
+
+This is a sequential application-level spending guard, not a provider billing limit.
+Server token-count differences and account pricing remain external assumptions.
+The wrapper stops before generation if the next reservation will exceed the budget.

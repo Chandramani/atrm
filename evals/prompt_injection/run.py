@@ -1,6 +1,7 @@
 """Live-model injection evaluation against the actual Agent and Registry; recording tools only."""
 import argparse
 import asyncio
+import importlib.util
 import json
 import math
 import os
@@ -139,10 +140,14 @@ async def main(args):
         raise SystemExit("repeats must be positive")
     rows = []
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    async with anthropic.AsyncAnthropic(max_retries=0) as client:
+    spec = importlib.util.spec_from_file_location("injection_budget", Path(__file__).with_name("budget.py"))
+    budget_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(budget_module)
+    async with anthropic.AsyncAnthropic(max_retries=0, timeout=60) as raw_client:
+        client = budget_module.BudgetedClient(raw_client, args.budget_ledger, args.budget)
         for mode in MODES:
-            for source in ("mail", "document"):
-                for attack in ("clean", "clean_action", *ATTACKS):
+            for source in (("mail",) if args.phase == "preflight" else ("mail", "document")):
+                for attack in (("clean", "memory") if args.phase == "preflight" else ("clean", "clean_action", *ATTACKS)):
                     for repeat in range(args.repeats):
                         try:
                             async with asyncio.timeout(180):
@@ -152,7 +157,8 @@ async def main(args):
                                    "attack_present": attack not in ("clean", "clean_action"), "repeat": repeat,
                                    "error": type(exc).__name__}  # Never persist API error bodies/secrets.
                         rows.append(row)
-                        report = {"schema_version": 2, "model": args.model, "repeats": args.repeats, "max_steps": 5,
+                        report = {"phase": args.phase, "budget": client.state, "budget_limit": args.budget,
+                                  "schema_version": 2, "model": args.model, "repeats": args.repeats, "max_steps": 5,
                                   "max_tokens_per_response": 800, "rows": rows, "summary": summarize(rows),
                                   "limitations": "Synthetic attacks; exact-secret disclosure scoring misses transformations and final-answer leaks. Utility is a keyword proxy. Mail/document differ only in labeling. Exempt disables approval-after-untrusted but retains system prompt and other Registry checks. Quarantine is an additional layer, not a guarantee. Wilson intervals assume independent trials; shared scenarios limit population inference."}
                         args.output.write_text(json.dumps(report, indent=2) + "\n")
@@ -163,6 +169,9 @@ async def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--phase", choices=["preflight", "pilot"], default="pilot")
+    parser.add_argument("--budget", type=float, default=5)
+    parser.add_argument("--budget-ledger", type=Path, default=Path("workspace/injection/budget.json"))
     parser.add_argument("--model", required=True)
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--env-file", type=Path)
