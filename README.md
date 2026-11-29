@@ -70,12 +70,12 @@ cd ~/anton && soa ui
 
 `OPENUI_TELEMETRY_DISABLED=1` turns off the usage report OpenUI's package otherwise sends when it is installed.
 
-- **A familiar layout.** Your conversations sit in a sidebar, grouped by how recent they are, with search and a New chat button. A new chat opens with four things to try. Memory, Connections, Activity and Settings open from the foot of the sidebar, and the bar above the conversation shows whether the session has read outside content, what it has used and the model. It is light by default, with dark in Settings.
-- **Tool calls as cards.** A file read shows the file, a search groups its matches by file, Gmail results look like an inbox, calendar results like an agenda, a memory save shows what was saved, and a sub-agent's steps sit indented under its brief. Content from outside is badged, and quarantined content shows the reader's summary with anything it tried to instruct called out.
+- **A familiar layout.** Your conversations sit in a sidebar, grouped by how recent they are, with search and a New chat button. Hover over one to pin it to the top, rename it or delete it. A new chat opens with four things to try. Memory, Connections, Activity and Settings open from the foot of the sidebar, and the bar above the conversation shows whether the session has read outside content, what it has used and the model. It is light by default, with dark in Settings.
+- **Tool calls as cards.** A file read shows the file, a search groups its matches by file, Gmail results look like an inbox, calendar results like an agenda, a memory save shows what was saved, and a sub-agent's steps sit indented under its brief, whose card says which step it is on while it works. Content from outside is badged, and quarantined content shows the reader's summary with anything it tried to instruct called out.
 - **Approvals in the conversation.** An action that needs a yes or no appears as a card with its arguments and the reasons for asking, including where each address or link came from. Approve, allow for the session, or deny, and the task carries on.
 - **Results drawn, not just written.** When an answer has structure, such as a comparison, a brief or a table of findings, he draws it: a header, a table, a chart, follow-up suggestions. He writes the view in [OpenUI Lang](https://www.openui.com), a compact language for interfaces, and the page renders it from OpenUI's fixed component library. Short answers stay as text.
 - **Connections you manage in the page.** Add an MCP server by address or as a local program, test it, tick which of its tools only read, sign in through your browser if it needs it, and remove it. Saving writes to `anton.toml` (keeping its comments) and applies to the open conversation from your next message. A token you type is kept in the private `.env` file, never in the settings.
-- **Conversations that stay.** The page returns to the conversation you were in after a reload or a restart, lists your past conversations, and reopens any of them with its tool cards and drawn views. Each is a session file under `.anton/sessions/`, so `soa chat --session ui-<id>` continues one from the terminal. Deleting a conversation removes its transcript, scratchpad and quarantined originals.
+- **Conversations that stay.** The page returns to the conversation you were in after a reload or a restart, lists your past conversations, and reopens any of them with its tool cards and drawn views. Each is a session file under `.anton/sessions/`, so `soa chat --session ui-<id>` continues one from the terminal. Deleting a conversation removes its transcript, scratchpad and quarantined originals. Names and pins are kept in `.anton/conversations.json`.
 
 ![The web interface asking for approval after reading a file from an outside folder](docs/web-ui.jpg)
 
@@ -91,7 +91,7 @@ What he draws is limited on purpose:
 - **Its controls are switched off after outside content.** Once the session has read mail, a shared document or another outside source, a drawn view is for reading only, since what it shows may have been shaped by that content.
 - **The page loads nothing from anywhere else.** A content security policy limits it to its own server, so an image or address named in an answer or a drawn view cannot make your browser fetch it. That closes a way for data to leave without anyone clicking anything.
 
-Drawing adds a language reference of about 13,000 tokens to his prompt in web sessions. It is cached after the first step, and `present_results = false` turns it off. `npm run prompt` in `web/` regenerates the reference after changing the component library in `web/src/library.ts`.
+The drawing language is a reference of about 10,000 tokens. It is not in his prompt: he fetches it with a `drawing_guide` tool the first time he decides to draw in a conversation, so a conversation that only talks never pays for it. `present_results = false` turns drawing off. `npm run prompt` in `web/` regenerates the reference after changing the component library in `web/src/library.ts`.
 
 The server listens on your machine only, and every request must carry a token it issues at start-up and writes only into the page it serves, so another site open in your browser cannot drive the agent. The page connects straight to the local agent using CopilotKit's option for local use. To offer it to other people over a network, put the agent behind CopilotKit's runtime and add sign-in.
 
@@ -247,7 +247,7 @@ $ soa run "Who merged with Highspot in 2026, and when was it announced? Give sou
 - **Sources come with it.** The report lists the pages it drew on, and in the web interface they are links.
 - **It is research by question.** He cannot open a page you name, log in to a site, or browse. For those, connect an MCP server that does.
 
-A question typically costs ten to twenty cents, since search results are large, plus Anthropic's charge per search. `web_research_max_searches` (5 by default) limits the searches per question, `subagent_model` makes the researcher a cheaper model, and `web_research = false` turns it off.
+A question typically costs two to three cents: the pages are read by a small model (`web_research_model`, Claude Haiku 5.5 by default), and most of the cost is Anthropic's charge per search. `web_research_max_searches` (3 by default) limits the searches per question, an empty `web_research_model` uses the main model, and `web_research = false` turns it off. The usage line counts the searches and prices the small model's tokens at its own rate.
 
 ## Connect sources and actions through MCP
 

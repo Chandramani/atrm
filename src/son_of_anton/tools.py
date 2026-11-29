@@ -111,6 +111,8 @@ class Registry:
         self.tools[tool.name] = tool
 
     def in_scope(self, name):
+        if name == "drawing_guide":  # the reference for present goes wherever present does
+            name = "present"
         return self.scope is None or any(fnmatch.fnmatchcase(name, pattern) for pattern in self.scope)
 
     def review(self, tool, arguments):

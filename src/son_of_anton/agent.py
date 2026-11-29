@@ -65,9 +65,23 @@ class Usage:
     cache_write_tokens: int = 0
     output_tokens: int = 0
     context_tokens: int = 0  # the size of the most recent request: how full the context is
+    side_input_tokens: int = 0  # used by helpers on a different model, which has its own price
+    side_output_tokens: int = 0
+    searches: int = 0  # web searches, each charged by the provider on top of the tokens
 
-    def absorb(self, other):
-        """Count another agent's usage (a sub-agent or a summarising call) in this run's totals."""
+    def absorb(self, other, side=False):
+        """Count another agent's usage (a sub-agent or a summarising call) in this run's totals.
+
+        `side` says it ran on a different model from the main one, so its tokens are kept apart
+        and priced at the small model's rate.
+        """
+        self.side_input_tokens += other.side_input_tokens
+        self.side_output_tokens += other.side_output_tokens
+        self.searches += other.searches
+        if side:
+            self.side_input_tokens += other.input_tokens + other.cache_read_tokens + other.cache_write_tokens
+            self.side_output_tokens += other.output_tokens
+            return
         self.input_tokens += other.input_tokens
         self.cache_read_tokens += other.cache_read_tokens
         self.cache_write_tokens += other.cache_write_tokens
@@ -81,6 +95,7 @@ class Usage:
         self.cache_write_tokens += write
         self.output_tokens += usage.output_tokens
         self.context_tokens = usage.input_tokens + read + write + usage.output_tokens
+        self.searches += getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0
 
     def cost(self, pricing):
         """Dollars, from per-million-token prices. None when no prices are configured."""
@@ -92,7 +107,9 @@ class Usage:
             + self.cache_read_tokens * pricing.get("cache_read", price_in * 0.1)
             + self.cache_write_tokens * pricing.get("cache_write", price_in * 1.25)
             + self.output_tokens * pricing["output"]
-        ) / 1_000_000
+            + self.side_input_tokens * pricing.get("small_input", 0.10)
+            + self.side_output_tokens * pricing.get("small_output", 0.50)
+        ) / 1_000_000 + self.searches * pricing.get("web_search", 0.01)
 
 
 @dataclass
@@ -281,7 +298,8 @@ class Agent:
             for tool in self.registry.tools.values():
                 # Only tools that never ask and cannot send: nothing that writes, remembers,
                 # reaches another system or delegates further.
-                if not tool.requires_approval and not tool.network and tool.name not in ("delegate", "save_note"):
+                if (not tool.requires_approval and not tool.network
+                        and tool.name not in ("delegate", "save_note", "present", "drawing_guide")):
                     readonly.add(tool)
             worker = Agent(
                 self.client, model or self.model, readonly, {}, max_steps, self.max_tokens, self.context,
@@ -293,7 +311,7 @@ class Agent:
             )
             result = await worker.run(arguments["task"])
             self.observe({"type": "subagent_end", "number": number, "status": result.status, "steps": result.steps})
-            self.usage.absorb(result.usage)
+            self.usage.absorb(result.usage, side=self.other(model))
             note = "" if result.status == "done" else f"\n[The sub-agent did not finish: {result.status}.]"
             return (f"[Sub-agent {number}: {result.steps} steps]\n" + result.answer + note)[:40_000]
 
@@ -318,7 +336,7 @@ class Agent:
                                                   + content[:150_000]}])
         spent = Usage()
         spent.add(response.usage)
-        self.usage.absorb(spent)
+        self.usage.absorb(spent, side=self.other(self.reader_model))
         reply = "\n".join(b.text for b in response.content if b.type == "text")
         facts = quarantined(reply)
         if facts is None:
@@ -339,7 +357,7 @@ class Agent:
                                                       + content[:150_000]}])
             spent = Usage()
             spent.add(response.usage)
-            self.usage.absorb(spent)
+            self.usage.absorb(spent, side=self.other(self.reader_model))
             answer = " ".join("\n".join(b.text for b in response.content if b.type == "text").split())
             return answer[:900] or "The reader gave no answer."
 
@@ -351,7 +369,11 @@ class Agent:
             ask_reader, False, untrusted=True, timeout=180,
         ))
 
-    def enable_web_research(self, model=None, max_searches=5):
+    def other(self, model):
+        """Whether a helper's model is a different one from the main model."""
+        return bool(model) and model != self.model
+
+    def enable_web_research(self, model=None, max_searches=3):
         """Register web_research: a question answered by a separate model call that has web search
         and nothing else.
 
@@ -359,7 +381,9 @@ class Agent:
         tool that can send. What comes back is a report with its sources, marked as outside content.
         """
         async def web_research(arguments):
-            search = {"type": "web_search_20260209", "name": "web_search", "max_uses": max_searches}
+            # The plain search tool. The newer one, which lets the model filter results with code,
+            # is refused by the small model and in a measured run cost several times the tokens.
+            search = {"type": "web_search_20250305", "name": "web_search", "max_uses": max_searches}
             if arguments.get("sites"):
                 search["allowed_domains"] = [str(site).strip().lower() for site in arguments["sites"]][:20]
             conversation = [{"role": "user", "content": arguments["question"][:2000]}]
@@ -370,7 +394,8 @@ class Agent:
                     messages=conversation, tools=[search])
                 spent = Usage()
                 spent.add(response.usage)
-                self.usage.absorb(spent)
+                self.usage.absorb(spent, side=self.other(model))
+                billed = spent.searches
                 blocks = [b.model_dump(mode="json", exclude_none=True) for b in response.content]
                 for block in blocks:
                     if block.get("type") == "text":
@@ -378,12 +403,13 @@ class Agent:
                         for citation in block.get("citations") or []:
                             if citation.get("url"):
                                 sources.setdefault(citation["url"], citation.get("title") or "")
-                    elif block.get("type") == "server_tool_use":
+                    elif block.get("type") == "server_tool_use" and not billed:
                         searches += 1
                     elif block.get("type") == "web_search_tool_result" and isinstance(block.get("content"), list):
                         for result in block["content"]:
                             if result.get("url") and len(sources) < 40:
                                 sources.setdefault(result["url"], result.get("title") or "")
+                searches += billed
                 if response.stop_reason != "pause_turn" or not blocks:
                     break
                 conversation.append({"role": "assistant", "content": blocks})

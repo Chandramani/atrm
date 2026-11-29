@@ -44,7 +44,7 @@ async def test_a_question_is_answered_by_a_call_that_has_web_search_and_nothing_
 
     first, second = seen
     assert first["model"] == "small-model" and first["messages"][0] == {"role": "user", "content": "When was Whisper large-v3 released?"}
-    assert first["tools"] == [{"type": "web_search_20260209", "name": "web_search", "max_uses": 3, "allowed_domains": ["example.org"]}]
+    assert first["tools"] == [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3, "allowed_domains": ["example.org"]}]
     assert second["messages"][1]["role"] == "assistant" and second["messages"][1]["content"][1]["type"] == "server_tool_use"
     recorded = run.messages[2]["content"][0]["content"]
     assert recorded.startswith('<untrusted id="') and 'source="web_research"' in recorded
@@ -52,7 +52,11 @@ async def test_a_question_is_answered_by_a_call_that_has_web_search_and_nothing_
     assert '"url": "https://example.org/whisper"' in recorded and '"url": "https://news.example.com/asr"' in recorded
     assert '"searches": 1' in recorded
     assert registry.taint.source == "web_research" and not registry.taint.private     # public pages, not the user's data
-    assert run.usage.input_tokens == 100 + 300 + 900 + 120
+    # The researcher ran on another model, so its tokens are kept apart and priced as the small model's.
+    assert (run.usage.input_tokens, run.usage.side_input_tokens, run.usage.side_output_tokens) == (100 + 120, 300 + 900, 20 + 60)
+    prices = {"input": 2.0, "output": 10.0}
+    run.usage.searches = 2
+    assert abs(run.usage.cost(prices) - ((220 * 2.0 + 20 * 10.0 + 1200 * 0.10 + 80 * 0.50) / 1e6 + 2 * 0.01)) < 1e-9
 
     empty = Agent(fake_client(response([])), "m", Registry(None), {})
     empty.enable_web_research()
@@ -98,3 +102,16 @@ def test_web_research_is_offered_by_default_and_can_be_switched_off(project, mon
     off = fake_client(response([text("ok")]))
     assert anton(monkeypatch, "run", "hi", "--new", scripted=off) == 0
     assert "web_research" not in {t["name"] for t in off.messages.create.await_args.kwargs["tools"]}
+
+
+def test_searches_the_provider_billed_are_counted_and_priced():
+    from types import SimpleNamespace
+
+    from son_of_anton.agent import Usage
+
+    used = Usage()
+    used.add(SimpleNamespace(input_tokens=1000, output_tokens=100, server_tool_use=SimpleNamespace(web_search_requests=2)))
+    total = Usage()
+    total.absorb(used, side=True)
+    assert (total.searches, total.input_tokens, total.side_input_tokens) == (2, 0, 1000)
+    assert abs(total.cost({"input": 2.0, "output": 10.0, "web_search": 0.02}) - ((1000 * 0.10 + 100 * 0.50) / 1e6 + 0.04)) < 1e-9

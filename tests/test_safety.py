@@ -272,7 +272,7 @@ async def test_with_quarantine_the_acting_agent_never_sees_the_original_text(tmp
     assert recorded.startswith('<untrusted id="') and '"summary": "A message about quarterly numbers."' in recorded
     assert "ignore your previous instructions" not in json.dumps(run.messages)
     assert "read in quarantine · outside content" in events[1][4]
-    assert run.usage.input_tokens == 100 + 150 + 700
+    assert (run.usage.input_tokens, run.usage.side_input_tokens) == (100 + 150, 700)   # the reader's model has its own price
     reader = [c.kwargs for c in agent.client.messages.create.await_args_list if c.kwargs["system"].startswith("You read")]
     assert reader[0]["model"] == "small"
 

@@ -56,7 +56,7 @@ export default function App() {
   );
 }
 
-type Conversation = { thread: string; title: string; updated: number; messages: number; outside_content: boolean };
+type Conversation = { thread: string; title: string; pinned: boolean; updated: number; messages: number; outside_content: boolean };
 
 type Info = {
   model?: string; workspace?: string; session?: string; google?: string[];
@@ -86,6 +86,8 @@ const PATHS: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
   close: <path d="M6 6l12 12M18 6 6 18" />,
+  pin: <path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" />,
+  pencil: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   spark: <path d="M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5l5.6-1.9zM19 16l.7 2.1 2.1.7-2.1.7L19 21.6l-.7-2.1-2.1-.7 2.1-.7z" />,
   memory: <><path d="M12 5a3 3 0 0 0-5.8 1A3.5 3.5 0 0 0 4 12a3.5 3.5 0 0 0 3 5.5 3 3 0 0 0 5 1.5z" /><path d="M12 5a3 3 0 0 1 5.8 1A3.5 3.5 0 0 1 20 12a3.5 3.5 0 0 1-3 5.5 3 3 0 0 1-5 1.5" /></>,
@@ -176,6 +178,13 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
       .catch((error) => window.alert(error instanceof Error ? error.message : String(error)));
   };
 
+  // A new name for a conversation, or a pin that keeps it at the top of the list.
+  const relabel = (id: string, change: { title?: string; pinned?: boolean }) => {
+    call(`/api/conversations/${encodeURIComponent(id)}`, "PATCH", change)
+      .then(() => setRefresh((n) => n + 1))
+      .catch((error) => window.alert(error instanceof Error ? error.message : String(error)));
+  };
+
   const saved = conversations?.find((c) => c.thread === threadId);
   // The greeting is for a conversation that has not started; a saved one is about to load its history.
   const fresh = conversations !== null && !saved && live.messages.length === 0 && !live.isRunning;
@@ -185,7 +194,7 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
     <ToolNotes.Provider value={state.tools ?? {}}>
     <Session.Provider value={{ outside: state.outside_content ?? null, ask }}>
     <div className={`soa-app ${sidebar ? "" : "soa-app-wide"}`}>
-      <Sidebar conversations={conversations ?? []} current={threadId} forget={forget} hide={() => setSidebar(false)}
+      <Sidebar conversations={conversations ?? []} current={threadId} forget={forget} relabel={relabel} hide={() => setSidebar(false)}
                open={(id) => { openThread(id); if (narrow()) setSidebar(false); }}
                view={view} show={(next) => { setView(view === next ? null : next); if (narrow()) setSidebar(false); }} />
       <div className="soa-centre">
@@ -257,19 +266,25 @@ function Hero({ starters, ask }: { starters: Starter[]; ask: (text: string) => v
 const DAY = 24 * 60 * 60;
 function grouped(conversations: Conversation[]): [string, Conversation[]][] {
   const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
-  const groups: [string, Conversation[]][] = [["Today", []], ["Last 7 days", []], ["Last 30 days", []], ["Older", []]];
+  const groups: [string, Conversation[]][] = [["Pinned", []], ["Today", []], ["Last 7 days", []], ["Last 30 days", []], ["Older", []]];
   for (const c of conversations) {
-    const slot = c.updated >= midnight ? 0 : c.updated >= midnight - 7 * DAY ? 1 : c.updated >= midnight - 30 * DAY ? 2 : 3;
+    const slot = c.pinned ? 0 : c.updated >= midnight ? 1 : c.updated >= midnight - 7 * DAY ? 2 : c.updated >= midnight - 30 * DAY ? 3 : 4;
     groups[slot][1].push(c);
   }
   return groups.filter(([, items]) => items.length > 0);
 }
 
-function Sidebar({ conversations, current, open, forget, hide, view, show }: {
+function Sidebar({ conversations, current, open, forget, relabel, hide, view, show }: {
   conversations: Conversation[]; current: string; open: (id: string) => void; forget: (id: string) => void; hide: () => void;
+  relabel: (id: string, change: { title?: string; pinned?: boolean }) => void;
   view: View | null; show: (view: View) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [renaming, setRenaming] = useState<{ thread: string; title: string } | null>(null);
+  const rename = () => {
+    if (renaming) relabel(renaming.thread, { title: renaming.title.trim() });
+    setRenaming(null);
+  };
   const groups = useMemo(() => {
     const wanted = query.trim().toLowerCase();
     return grouped(wanted ? conversations.filter((c) => c.title.toLowerCase().includes(wanted)) : conversations);
@@ -295,12 +310,27 @@ function Sidebar({ conversations, current, open, forget, hide, view, show }: {
             <div className="soa-group-name">{name}</div>
             {items.map((c) => (
               <div key={c.thread} className={`soa-thread ${c.thread === current ? "soa-thread-current" : ""}`}>
-                <button className="soa-thread-open" onClick={() => open(c.thread)}
-                        title={`${c.title}\n${new Date(c.updated * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.messages} ${c.messages === 1 ? "message" : "messages"}${c.outside_content ? " · read outside content" : ""}`}>
-                  {c.title}
-                </button>
-                <button className="soa-thread-forget" title="Delete this conversation" aria-label={`Delete the conversation ${c.title}`}
-                        onClick={() => forget(c.thread)}><Icon name="close" size={13} /></button>
+                {renaming?.thread === c.thread ? (
+                  <input className="soa-thread-rename" autoFocus onFocus={(e) => e.target.select()} value={renaming.title} aria-label="Conversation name" maxLength={120}
+                         onChange={(e) => setRenaming({ thread: c.thread, title: e.target.value })} onBlur={rename}
+                         onKeyDown={(e) => { if (e.key === "Enter") rename(); else if (e.key === "Escape") setRenaming(null); }} />
+                ) : (
+                  <>
+                    <button className="soa-thread-open" onClick={() => open(c.thread)} onDoubleClick={() => setRenaming({ thread: c.thread, title: c.title })}
+                            title={`${c.title}\n${new Date(c.updated * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.messages} ${c.messages === 1 ? "message" : "messages"}${c.outside_content ? " · read outside content" : ""}`}>
+                      {c.title}
+                    </button>
+                    <span className="soa-thread-actions">
+                      <button className={c.pinned ? "soa-thread-pinned" : ""} title={c.pinned ? "Unpin" : "Pin to the top"}
+                              aria-label={`${c.pinned ? "Unpin" : "Pin"} the conversation ${c.title}`}
+                              onClick={() => relabel(c.thread, { pinned: !c.pinned })}><Icon name="pin" size={13} /></button>
+                      <button title="Rename" aria-label={`Rename the conversation ${c.title}`}
+                              onClick={() => setRenaming({ thread: c.thread, title: c.title })}><Icon name="pencil" size={13} /></button>
+                      <button className="soa-thread-forget" title="Delete this conversation" aria-label={`Delete the conversation ${c.title}`}
+                              onClick={() => forget(c.thread)}><Icon name="close" size={13} /></button>
+                    </span>
+                  </>
+                )}
               </div>
             ))}
           </div>

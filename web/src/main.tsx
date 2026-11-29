@@ -1,5 +1,4 @@
 import "@copilotkit/react-core/v2/styles.css";
-import "@openuidev/react-ui/components.css";
 import "./styles.css";
 
 import React from "react";

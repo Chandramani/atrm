@@ -43,13 +43,15 @@ offload_chars = 8000
 max_tools = 40
 
 # In the web interface, let him draw a result (a brief, a comparison, a table) as an interface
-# instead of writing it out. This adds a language reference of about 13,000 tokens to his prompt.
+# instead of writing it out. He reads the drawing language (about 10,000 tokens) only in a
+# conversation where he decides to draw.
 present_results = true
 
 # Web research: a question answered from public web pages by a separate model call that has web
 # search and none of your data. Each search is charged by Anthropic on top of the tokens used.
 web_research = true
-web_research_max_searches = 5      # per question
+web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model
+web_research_max_searches = 3      # per question
 
 # Sub-agents: research handed to a worker with its own context and read-only tools.
 subagents = true
@@ -58,11 +60,16 @@ subagent_max_steps = 10
 max_subagents = 8                  # per task
 
 # Prices per million tokens, used only to print what a run cost. These are Claude Sonnet 5.5's;
-# change them with the model, or delete the block to hide the cost.
+# change them with the model, or delete the block to hide the cost. The small_ prices are for
+# helpers that run on a different model (web research, and sub-agents and the quarantine reader
+# when subagent_model is set); these are Claude Haiku 5.5's. web_search is the charge per search.
 [pricing]
 input = 2.0
 output = 10.0
 cache_read = 0.10
+small_input = 0.10
+small_output = 0.50
+web_search = 0.01
 
 # Google: read-only access to Gmail, Calendar and Drive. Create an OAuth client of type
 # "Desktop app" in Google Cloud, download its JSON next to this file, then run

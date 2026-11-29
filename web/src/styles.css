@@ -41,10 +41,16 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 .soa-thread-open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 7px 8px; font: inherit; font-size: 13.5px;
   color: var(--soa-ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .soa-thread-current .soa-thread-open { font-weight: 600; }
-.soa-thread-forget { display: grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; border: 0; border-radius: 6px; background: none;
-  color: var(--soa-muted); cursor: pointer; opacity: 0; }
-.soa-thread:hover .soa-thread-forget, .soa-thread-forget:focus-visible { opacity: 1; }
-.soa-thread-forget:hover { color: var(--soa-bad-ink); background: var(--soa-bad-bg); }
+/* Kept in the page but folded away until the row is hovered or focused, so the keyboard reaches them. */
+.soa-thread-actions { display: flex; align-items: center; gap: 1px; width: 0; overflow: hidden; opacity: 0; }
+.soa-thread:hover .soa-thread-actions, .soa-thread:focus-within .soa-thread-actions { width: auto; overflow: visible; opacity: 1; margin-right: 4px; }
+.soa-thread-actions button { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none;
+  color: var(--soa-muted); cursor: pointer; }
+.soa-thread-actions button:hover { color: var(--soa-ink); background: var(--soa-line); }
+.soa-thread-actions .soa-thread-pinned { color: var(--soa-accent); }
+.soa-thread-actions .soa-thread-forget:hover { color: var(--soa-bad-ink); background: var(--soa-bad-bg); }
+.soa-thread-rename { flex: 1; min-width: 0; margin: 3px 4px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--soa-accent);
+  background: var(--soa-surface); color: var(--soa-ink); font: inherit; font-size: 13.5px; outline: 0; }
 .soa-threads-empty { padding: 12px 8px; }
 .soa-sidebar-foot { border-top: 1px solid var(--soa-line); padding-top: 8px; display: flex; flex-direction: column; gap: 1px; }
 .soa-foot-link { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; font: inherit;

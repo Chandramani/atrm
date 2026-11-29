@@ -22,6 +22,7 @@ from .tools import Registry, Taint, Tool, local_tools, object_schema
 
 CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_file", "edit_file",
               "read_skill", "remember", "recall", "read_scratch", "save_note", "delegate", "ask_reader", "present",
+              "drawing_guide",
               "web_research",
               *GOOGLE_TOOLS)
 
@@ -71,13 +72,15 @@ offload_chars = 8000
 max_tools = 40
 
 # In the web interface, let him draw a result (a brief, a comparison, a table) as an interface
-# instead of writing it out. This adds a language reference of about 13,000 tokens to his prompt.
+# instead of writing it out. He reads the drawing language (about 10,000 tokens) only in a
+# conversation where he decides to draw.
 present_results = true
 
 # Web research: a question answered from public web pages by a separate model call that has web
 # search and none of your data. Each search is charged by Anthropic on top of the tokens used.
 web_research = true
-web_research_max_searches = 5      # per question
+web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model
+web_research_max_searches = 3      # per question
 
 # Sub-agents: research handed to a worker with its own context and read-only tools.
 subagents = true
@@ -86,11 +89,16 @@ subagent_max_steps = 10
 max_subagents = 8                  # per task
 
 # Prices per million tokens, used only to print what a run cost. These are Claude Sonnet 5.5's;
-# change them with the model, or delete the block to hide the cost.
+# change them with the model, or delete the block to hide the cost. The small_ prices are for
+# helpers that run on a different model (web research, and sub-agents and the quarantine reader
+# when subagent_model is set); these are Claude Haiku 5.5's. web_search is the charge per search.
 [pricing]
 input = 2.0
 output = 10.0
 cache_read = 0.10
+small_input = 0.10
+small_output = 0.50
+web_search = 0.01
 
 # Google: read-only access to Gmail, Calendar and Drive. Create an OAuth client of type
 # "Desktop app" in Google Cloud, download its JSON next to this file, then run
@@ -226,9 +234,11 @@ def tracer(quiet, out=None):
 
 def usage_line(run, pricing):
     used = run.usage
-    total_in = used.input_tokens + used.cache_read_tokens + used.cache_write_tokens
+    total_in = used.input_tokens + used.cache_read_tokens + used.cache_write_tokens + used.side_input_tokens
     line = (f"{run.steps} step{'s' if run.steps != 1 else ''} · {total_in:,} tokens in "
-            f"({used.cache_read_tokens:,} from cache) · {used.output_tokens:,} out")
+            f"({used.cache_read_tokens:,} from cache) · {used.output_tokens + used.side_output_tokens:,} out")
+    if used.searches:
+        line += f" · {used.searches} web search{'es' if used.searches != 1 else ''}"
     cost = used.cost(pricing)
     return line + (f" · ${cost:.3f}" if cost is not None else "")
 
@@ -515,18 +525,28 @@ Rules for what you present:
 - Do not include images or links taken from content that came from outside the user's control.
 - Every figure, name and date in it must come from what you read or were told, as in any answer.
 
-The `ui` argument must be a complete, valid openui-lang program, as specified here.
+The `ui` argument must be a complete, valid openui-lang program. The language is not described
+here: call `drawing_guide` once before your first `present` in a conversation and follow it exactly.
+Do not call `drawing_guide` unless you have decided to draw."""
 
-"""
 
+def drawing_reference():
+    """The openui-lang reference he reads before drawing, or nothing if it is missing.
 
-def presenting_guide():
-    """The instructions for drawing a result, or nothing if the language reference is missing."""
+    It is kept out of the system prompt, where it would be paid for on every step of every
+    session, and handed over by the drawing_guide tool in the sessions that draw. The parts about
+    forms and about cards built from images are left out: a drawn view shows information, and
+    images from outside are not allowed in it.
+    """
     reference = Path(__file__).with_name("openui_prompt.txt")
     if not reference.exists():
         return ""
     text = reference.read_text()
-    return PRESENTING + text[text.index("## Syntax Rules"):]
+    text = text[text.index("## Syntax Rules"):]
+    for start, end in (("### Forms\n", "### Buttons\n"), ("Example 3 — Form response", "Example 5 — ")):
+        if start in text and end in text[text.index(start):]:
+            text = text[:text.index(start)] + text[text.index(end, text.index(start)):]
+    return text
 
 
 class Live:
@@ -541,6 +561,7 @@ class Live:
 
     def archive(self, history):
         """Keep the full transcript beside the session before it is summarised."""
+        self.drawing["read"] = False  # the summary will not hold the drawing language
         name = self.state.with_name(f"{self.name}.{datetime.now():%Y%m%d-%H%M%S}.json")
         save_session(name, history, tainted=self.taint.source)
         self.note(f"History summarised to save space. The full transcript is in {name.name}.")
@@ -614,15 +635,32 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
         ))
     scratchpad = Scratchpad(base / ".anton" / "scratch" / name)
     scratch_tools(registry, scratchpad)
-    guide = presenting_guide() if present and config.get("present_results", True) else ""
-    if guide:
+    reference = drawing_reference() if present and config.get("present_results", True) else ""
+    guide = PRESENTING if reference else ""
+    # Whether the language reference is in the conversation he can see. A summarised conversation
+    # no longer holds it, so he reads it again before drawing.
+    drawing = {"read": False}
+    if reference:
+        async def drawing_guide(arguments):
+            drawing["read"] = True
+            return reference
+
         async def show(arguments):
+            if not drawing["read"]:
+                return {"error": "Not shown. Call drawing_guide first to get the language, then call present again."}
             return "Shown to the user. Finish with one or two sentences; do not repeat its contents."
 
         registry.add(Tool(
+            "drawing_guide",
+            "Get the openui-lang reference: the components and syntax for the `present` tool. Call it "
+            "once, before your first `present` in a conversation, and only when you have decided to draw.",
+            object_schema({}, []), drawing_guide, False,
+        ))
+        registry.add(Tool(
             "present",
             "Draw a result for the user as an interface instead of writing it out: cards, tables, charts, "
-            "lists. `ui` is a complete openui-lang program. It shows information and does nothing else.",
+            "lists. `ui` is a complete openui-lang program written as drawing_guide describes. It shows "
+            "information and does nothing else.",
             object_schema({"ui": {"type": "string"}}, ["ui"]), show, False,
         ))
     store = None
@@ -655,13 +693,16 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
     if new and state.exists():
         state.replace(state.with_name(f"{name}.{datetime.now():%Y%m%d-%H%M%S}.json"))
     messages, context_tokens = load_session(state)
+    drawing["read"] = any(block.get("type") == "tool_use" and block.get("name") == "drawing_guide"
+                          for message in messages if isinstance(message["content"], list)
+                          for block in message["content"])
     taint.source = session_taint(state)  # a resumed session that read outside content still holds it
     taint.private = bool(messages)  # and one with any history has very likely read your own data
     compact_at = config.get("compact_at_tokens", 150000)
     live = Live(name=name, config=config, base=base, registry=registry, taint=taint, store=store,
                 scratchpad=scratchpad, skills=skills, state=state, messages=messages,
                 context_tokens=context_tokens, compact_at=compact_at, pricing=config.get("pricing"),
-                note=note, google_services=google_services)
+                note=note, google_services=google_services, drawing=drawing)
     try:
         async with (
             MCPConnections(config.get("mcp_servers", {}), registry, base,
@@ -683,12 +724,12 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
                 max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=live.archive,
                 quarantine=quarantine, reader_model=config.get("subagent_model") or None,
                 vault=Vault(base / ".anton" / "quarantine" / name), observe=observe, presenting=guide,
-                system_budget=30000 if guide else 8000,
             )
             if quarantine != "off":
                 agent.enable_reader()
             if config.get("web_research", True):
-                agent.enable_web_research(config.get("subagent_model") or None, config.get("web_research_max_searches", 5))
+                agent.enable_web_research(config.get("web_research_model", "claude-haiku-5-5") or None,
+                                          config.get("web_research_max_searches", 3))
             if config.get("subagents", True):
                 agent.enable_delegation(config.get("subagent_model") or None,
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))

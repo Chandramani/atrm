@@ -163,6 +163,10 @@ async def test_sub_agents_are_announced_and_their_steps_attributed(project, monk
         assert inner["subagentRunId"] == "t-sub-1" and "parentMessageId" not in inner
         before = [e for e in events[:events.index(inner)] if e["type"] == "STATE_SNAPSHOT"][-1]["snapshot"]
         assert before["tools"]["s1"]["subagent"] == 1                           # known before the step is drawn
+        # The delegate call's own card is told what its sub-agent is doing while it works.
+        assert before["tools"]["d1"]["progress"] == {"number": 1, "steps": 1, "tool": "list_files", "target": ""}
+        last = [e for e in events if e["type"] == "STATE_SNAPSHOT"][-1]["snapshot"]
+        assert "progress" not in last["tools"]["d1"]                             # finished: the result says the rest
         assert not [e for e in events if e["type"].startswith("TEXT_MESSAGE") and e.get("subagentRunId")]
         assert next(e for e in events if e["type"] == "SUBAGENT_FINISHED")["outcome"] == {"type": "success"}
         assert [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT" and "subagentRunId" not in e] == ["There is one note."]
@@ -196,19 +200,25 @@ async def test_errors_are_reported_in_the_stream(project, monkeypatch):  # noqa:
 
 async def test_web_sessions_can_draw_results_and_the_page_loads_nothing_from_outside(project, monkeypatch):  # noqa: F811
     program = 'root = Card([header, body])\nheader = CardHeader("Contracts", "Four vendors")\nbody = TextContent("Acme: 45 days")'
-    model = fake_client(response([call("present", {"ui": program}, "p1")], "tool_use"), response([text("Acme has the shortest notice.")]),
-                        response([text("ok")]))
+    model = fake_client(response([call("present", {"ui": program}, "p0")], "tool_use"),
+                        response([call("drawing_guide", {}, "g1")], "tool_use"),
+                        response([call("present", {"ui": program}, "p1")], "tool_use"),
+                        response([text("Acme has the shortest notice.")]), response([text("ok")]))
     app = app_for(project, monkeypatch, model)
     async with http(app) as client:
         events = await run(client, "t", "Compare the contracts")
         sent = model.messages.create.await_args_list[0].kwargs
-        assert "present" in {tool["name"] for tool in sent["tools"]}
-        assert "Presenting results as an interface" in sent["system"] and "## Syntax Rules" in sent["system"]
-        assert "It never performs or approves an action" in sent["system"]
-        assert "Your ENTIRE response must be valid openui-lang" not in sent["system"]      # only the tool's argument is
-        args = next(e for e in events if e["type"] == "TOOL_CALL_ARGS")
-        assert json.loads(args["delta"])["ui"] == program
-        assert next(e for e in events if e["type"] == "TOOL_CALL_RESULT")["content"].startswith("Shown to the user.")
+        assert {"present", "drawing_guide"} <= {tool["name"] for tool in sent["tools"]}
+        assert "Presenting results as an interface" in sent["system"] and "It never performs or approves an action" in sent["system"]
+        # The language is not paid for on every step: he fetches it in the conversations that draw.
+        assert "## Syntax Rules" not in sent["system"] and len(sent["system"]) < 12_000
+        results = {e["toolCallId"]: e["content"] for e in events if e["type"] == "TOOL_CALL_RESULT"}
+        assert "Call drawing_guide first" in results["p0"]                                # drawing blind is refused
+        assert results["g1"].startswith("## Syntax Rules") and "Card(" in results["g1"]   # whole, not moved to the scratchpad
+        assert "### Forms" not in results["g1"] and "Your ENTIRE response must be valid openui-lang" not in results["g1"]
+        assert results["p1"].startswith("Shown to the user.")
+        args = [e for e in events if e["type"] == "TOOL_CALL_ARGS"]
+        assert json.loads(args[-1]["delta"])["ui"] == program
         assert kinds(events)[-1] == "RUN_FINISHED" and events[-1]["outcome"] == {"type": "success"}
 
         page = await client.get("/")
@@ -224,7 +234,7 @@ async def test_web_sessions_can_draw_results_and_the_page_loads_nothing_from_out
     async with http(create_app(config, base, token=TOKEN)) as client:
         await run(client, "t2", "hi")
         sent = plain.messages.create.await_args.kwargs
-        assert "present" not in {tool["name"] for tool in sent["tools"]} and "openui-lang" not in sent["system"]
+        assert not {"present", "drawing_guide"} & {tool["name"] for tool in sent["tools"]} and "openui-lang" not in sent["system"]
 
 
 async def connect(client, thread):
@@ -271,6 +281,15 @@ async def test_a_saved_conversation_is_replayed_listed_and_can_be_deleted(projec
         assert [m["content"] for m in sent if isinstance(m["content"], str)][:2] == ["When is the renewal call?", "Are you sure?"]
         assert len((await connect(client, "one"))[1]["messages"]) == 6
 
+        # A conversation can be given a name and pinned; both are kept beside the sessions.
+        assert (await client.patch("/api/conversations/one", json={"title": "  Renewal   prep "})).json() == {"thread": "one", "title": "Renewal prep"}
+        assert (await client.patch("/api/conversations/two", json={"pinned": True})).json() == {"thread": "two", "pinned": True}
+        named = {c["thread"]: (c["title"], c["pinned"]) for c in (await client.get("/api/conversations")).json()["conversations"]}
+        assert named["one"] == ("Renewal prep", False) and named["two"][1] is True
+        assert json.loads((project / ".anton/conversations.json").read_text()) == {"one": {"title": "Renewal prep"}, "two": {"pinned": True}}
+        assert (await client.patch("/api/conversations/one", json={"title": ""})).json() == {"thread": "one"}   # back to what was asked
+        assert (await client.patch("/api/conversations/nope", json={"pinned": True})).status_code == 404
+        assert (await client.patch("/api/conversations/two", json={"pinned": True}, headers={"x-soa-token": "wrong"})).status_code == 403
         assert (await client.delete("/api/conversations/one")).json() == {"removed": True}
         assert not (project / ".anton/sessions/ui-one.json").exists()
         assert [c["thread"] for c in (await client.get("/api/conversations")).json()["conversations"]] == ["two"]

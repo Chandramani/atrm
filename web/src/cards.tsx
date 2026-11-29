@@ -1,17 +1,16 @@
 // The cards Son of Anton's tool calls are drawn as. Each takes the tool's arguments and its
 // result and shows them as the thing they are: a file, a search, an inbox, a day's agenda.
 
-import { Renderer } from "@openuidev/react-lang";
 import React, { useState } from "react";
 
-import { library } from "./library";
 import { firstLines, parseResult, type Parsed, shorten } from "./parse";
 
 type Status = "inProgress" | "executing" | "complete";
 export type ToolProps = { name: string; parameters: any; status: Status; result: string | undefined; toolCallId?: string };
 
 // What the server says about each tool call, by id: whether a sub-agent made it, and so on.
-export const ToolNotes = React.createContext<Record<string, { subagent?: number | null; note?: string }>>({});
+export type Progress = { number: number; steps: number; tool: string; target: string };
+export const ToolNotes = React.createContext<Record<string, { subagent?: number | null; note?: string; progress?: Progress }>>({});
 
 // What a drawn interface needs from the page: whether the session has read outside content, and
 // how to send a follow-up question on the user's behalf.
@@ -36,6 +35,7 @@ const LABELS: Record<string, string> = {
   ask_reader: "Asked the reader",
   web_research: "Researched on the web",
   present: "Drew a view",
+  drawing_guide: "Read the drawing language",
   gmail_search: "Searched Gmail",
   gmail_read: "Read an email",
   gmail_thread: "Read a conversation",
@@ -243,13 +243,18 @@ function DriveFiles({ name, parameters, status, result }: ToolProps) {
   );
 }
 
-function Delegate({ name, parameters, status, result }: ToolProps) {
+function Delegate({ name, parameters, status, result, toolCallId }: ToolProps) {
   const parsed = parseResult(result);
+  // While he works, the server says which step the sub-agent is on and what it is doing.
+  const progress = React.useContext(ToolNotes)[toolCallId ?? ""]?.progress;
+  const doing = progress
+    ? `#${progress.number} · ${progress.steps ? `step ${progress.steps}: ${(LABELS[progress.tool] ?? progress.tool).toLowerCase()}${progress.target ? ` ${progress.target}` : ""}` : "starting…"}`
+    : "working…";
   const answer = parsed.text.replace(/^\[Sub-agent \d+: \d+ steps\]\n/, "");
   const steps = /^\[Sub-agent (\d+): (\d+) steps\]/.exec(parsed.text);
   return (
     <Shell name={name} status={status} parsed={parsed} open
-           summary={<span className="soa-muted">{steps ? `#${steps[1]} · ${steps[2]} steps` : status !== "complete" ? "working…" : ""}</span>}>
+           summary={<span className="soa-muted">{steps ? `#${steps[1]} · ${steps[2]} steps` : status !== "complete" ? doing : ""}</span>}>
       <div className="soa-brief"><span className="soa-muted">Brief</span> {shorten(parameters?.task, 400)}</div>
       {status === "complete" && !parsed.failed ? <Pre text={answer} lines={12} /> : null}
     </Shell>
@@ -285,49 +290,22 @@ function Reader({ name, parameters, status, result }: ToolProps) {
   );
 }
 
-// An interface the model wrote in OpenUI Lang, drawn from a fixed set of components. It can show
-// things and suggest a next question. It cannot act: a control that asks him to do something only
-// sends a message, which then goes through the same approvals as anything typed.
-function Present({ parameters, status }: ToolProps) {
-  const { outside, ask } = React.useContext(Session);
-  const [notice, setNotice] = useState("");
-  const [broken, setBroken] = useState(false);
-  const [source, setSource] = useState(false);
-  const program: string = parameters?.ui ?? "";
-
-  const onAction = (event: any) => {
-    if (outside) {
-      // After outside content, what is drawn may have been shaped by it. Its controls do nothing.
-      setNotice("Controls in this view are switched off, because this session has read content from outside.");
-      return;
-    }
-    if (event?.type === "continue_conversation" && event.humanFriendlyMessage) {
-      ask(String(event.humanFriendlyMessage).slice(0, 500));
-    } else if (event?.type === "open_url" && event.params?.url) {
-      const url = String(event.params.url);
-      if (/^https?:\/\//i.test(url) && window.confirm(`Open this address in a new tab?\n\n${url}`)) {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
-    }
-  };
-
+// The drawn view and OpenUI's renderer are loaded when the first view is drawn, so a conversation
+// that never draws does not download them.
+const Drawn = React.lazy(() => import("./present"));
+function Present(props: ToolProps) {
   return (
-    <div className="soa-present">
-      {broken ? (
-        <pre className="soa-pre">{program}</pre>
-      ) : (
-        <Renderer response={program} library={library} isStreaming={status !== "complete"} onAction={onAction}
-                  onError={(errors: any[]) => { if (status === "complete" && errors?.length && !program.includes("root")) setBroken(true); }} />
-      )}
-      <div className="soa-present-foot">
-        <span>{broken ? "He tried to draw this view, but the program was not valid, so it is shown as written." : "Drawn by Son of Anton with OpenUI"}</span>
-        {broken ? null : <button className="soa-link" onClick={() => setSource(!source)}>{source ? "Hide source" : "Show source"}</button>}
-      </div>
-      {source && !broken ? <pre className="soa-pre">{program}</pre> : null}
-      {outside ? <div className="soa-present-note">Drawn after reading outside content. It is for reading only.</div> : null}
-      {notice ? <div className="soa-alert">{notice}</div> : null}
-    </div>
+    <React.Suspense fallback={<div className="soa-present soa-muted">Drawing…</div>}>
+      <Drawn {...props} />
+    </React.Suspense>
   );
+}
+
+// The language reference he reads before drawing. Its text is of no interest to the user.
+function DrawingGuide({ name, status, result }: ToolProps) {
+  const parsed = parseResult(result);
+  return <Shell name={name} status={status} parsed={{ ...parsed, text: "" }}
+                summary={<span className="soa-muted">{status === "complete" && !parsed.failed ? "so he can draw the result" : ""}</span>} />;
 }
 
 function WebResearch({ name, parameters, status, result }: ToolProps) {
@@ -368,7 +346,7 @@ const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
   search_files: Search, list_files: Files,
   gmail_search: Mail, gmail_read: Mail, gmail_thread: Mail,
   calendar_events: Agenda, drive_search: DriveFiles,
-  delegate: Delegate, remember: Memory, recall: Memory, ask_reader: Reader, present: Present, web_research: WebResearch,
+  delegate: Delegate, remember: Memory, recall: Memory, ask_reader: Reader, present: Present, drawing_guide: DrawingGuide, web_research: WebResearch,
 };
 
 export function ToolCard(props: ToolProps) {

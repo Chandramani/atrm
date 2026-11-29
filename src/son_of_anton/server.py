@@ -10,6 +10,7 @@ cannot drive the agent.
 """
 
 import asyncio
+import copy
 import hmac
 import json
 import re
@@ -83,6 +84,7 @@ class Thread:
         self.waiting = {}  # interrupt id -> the future the paused action is waiting on
         self.tools = {}  # tool call id -> what the interface should know about its result
         self.usage = {}
+        self.delegations = {}  # sub-agent number -> the delegate call that started it
         self.step_message = None  # the message id that tool calls in the current step attach to
 
     async def open(self):
@@ -131,6 +133,11 @@ class Thread:
         elif kind == "tool_start":
             if event.get("subagent"):  # known from the start, so the interface can show whose step it is
                 self.tools[event["id"]] = {"note": "", "outside": False, "failed": False, "subagent": event["subagent"]}
+                # The card of the delegate call says what its sub-agent is doing right now.
+                progress = self.tools.get(self.delegations.get(event["subagent"]), {}).get("progress")
+                if progress:
+                    target = next((str(v) for v in event["input"].values() if isinstance(v, str)), "")
+                    progress.update(steps=progress["steps"] + 1, tool=event["name"], target=cli.brief(target, 60))
                 self.emit(StateSnapshotEvent(snapshot=self.state()))
             self.emit(ToolCallStartEvent(tool_call_id=event["id"], tool_call_name=event["name"],
                                          parent_message_id=None if sub else self.step_message, subagent_run_id=sub))
@@ -144,6 +151,11 @@ class Thread:
                                           content=event["content"], subagent_run_id=sub))
             self.emit(StateSnapshotEvent(snapshot=self.state()))
         elif kind == "subagent_start":
+            if event.get("call_id"):
+                self.delegations[event["number"]] = event["call_id"]
+                self.tools[event["call_id"]] = {"note": "", "outside": False, "failed": False, "subagent": None,
+                                                "progress": {"number": event["number"], "steps": 0, "tool": "", "target": ""}}
+                self.emit(StateSnapshotEvent(snapshot=self.state()))
             self.emit(SubagentStartedEvent(subagent_run_id=f"{self.thread_id}-sub-{event['number']}",
                                            name=f"Sub-agent {event['number']}", description=event["task"][:500],
                                            parent_tool_call_id=event.get("call_id")))
@@ -176,7 +188,7 @@ class Thread:
         live, taint = self.live, self.live.taint
         return {"session": self.name, "model": live.config["model"],
                 "outside_content": taint.source, "private_data": taint.private,
-                "tools": self.tools, "usage": self.usage}
+                "tools": copy.deepcopy(self.tools), "usage": dict(self.usage)}
 
     # ------------------------------------------------------------ running a task
 
@@ -190,8 +202,9 @@ class Thread:
             result = await self.live.ask(task, skill)
             used = result.usage
             cost = used.cost(self.live.pricing)
-            self.usage = {"steps": result.steps, "input_tokens": used.input_tokens + used.cache_read_tokens + used.cache_write_tokens,
-                          "cached_tokens": used.cache_read_tokens, "output_tokens": used.output_tokens,
+            self.usage = {"steps": result.steps, "searches": used.searches,
+                          "input_tokens": used.input_tokens + used.cache_read_tokens + used.cache_write_tokens + used.side_input_tokens,
+                          "cached_tokens": used.cache_read_tokens, "output_tokens": used.output_tokens + used.side_output_tokens,
                           "cost": round(cost, 4) if cost is not None else None, "status": result.status}
             self.queue.put_nowait(("finished", result))
         except anthropic.APIError as error:
@@ -330,7 +343,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         if dev_origin and request.headers.get("origin") == dev_origin:
             response.headers["access-control-allow-origin"] = dev_origin
             response.headers["access-control-allow-headers"] = "content-type, accept, x-soa-token"
-            response.headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
+            response.headers["access-control-allow-methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         return response
 
     async def thread_for(thread_id):
@@ -384,6 +397,20 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
     def session_file(thread_id):
         return sessions / f"ui-{re.sub(r'[^a-zA-Z0-9_-]', '', thread_id)[:40] or 'session'}.json"
 
+    # Names and pins the user gave their conversations, kept beside the sessions and not in them.
+    labels_file = base / ".anton" / "conversations.json"
+    try:
+        labels = json.loads(labels_file.read_text()) if labels_file.exists() else {}
+    except ValueError:
+        labels = {}
+    if not isinstance(labels, dict):
+        labels = {}
+
+    def save_labels():
+        labels_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        labels_file.write_text(json.dumps(labels, ensure_ascii=False, indent=1))
+        labels_file.chmod(0o600)
+
     async def connect(request):
         """Replay a saved conversation to a page that has just opened it."""
         if request.method == "OPTIONS":
@@ -431,9 +458,36 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             history, _ = cli.load_session(path)
             asked = sum(1 for m in history if m["role"] == "user" and isinstance(m["content"], str))
             if history:
-                found.append({"thread": path.stem[3:], "title": title_of(history), "updated": path.stat().st_mtime,
+                label = labels.get(path.stem[3:], {})
+                found.append({"thread": path.stem[3:], "title": label.get("title") or title_of(history),
+                              "pinned": bool(label.get("pinned")), "updated": path.stat().st_mtime,
                               "messages": asked, "outside_content": bool(cli.session_taint(path))})
         return cors(JSONResponse({"conversations": sorted(found, key=lambda c: -c["updated"])[:100]}), request)
+
+    async def relabel(request):
+        """Rename a conversation, or pin it to the top of the list."""
+        if not allowed(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        thread_id = session_file(request.path_params["thread"]).stem[3:]
+        if not session_file(thread_id).exists():
+            return cors(JSONResponse({"error": "There is no such conversation."}, status_code=404), request)
+        try:
+            given = await request.json()
+        except ValueError:
+            given = None
+        if not isinstance(given, dict):
+            return cors(JSONResponse({"error": "Send the new title or whether it is pinned."}, status_code=400), request)
+        label = dict(labels.get(thread_id, {}))
+        if "title" in given:  # an empty title goes back to the first thing that was asked
+            label["title"] = " ".join(str(given["title"]).split())[:120]
+        if "pinned" in given:
+            label["pinned"] = bool(given["pinned"])
+        label = {key: value for key, value in label.items() if value}
+        labels.pop(thread_id, None)
+        if label:
+            labels[thread_id] = label
+        save_labels()
+        return cors(JSONResponse({"thread": thread_id, **label}), request)
 
     async def forget(request):
         """Delete a conversation: its transcript, archives, scratchpad and quarantined originals."""
@@ -441,6 +495,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
 
         if request.method == "OPTIONS":
             return cors(Response(status_code=204), request)
+        if request.method == "PATCH":
+            return await relabel(request)
         if not allowed(request):
             return JSONResponse({"error": "forbidden"}, status_code=403)
         thread_id = request.path_params["thread"]
@@ -457,6 +513,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                 removed = True
         for folder in ("scratch", "quarantine"):
             shutil.rmtree(base / ".anton" / folder / path.stem, ignore_errors=True)
+        if labels.pop(path.stem[3:], None) is not None:
+            save_labels()
         return cors(JSONResponse({"removed": removed}), request)
 
     async def info(request):
@@ -598,7 +656,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
     app = Starlette(routes=[Route("/agent", agent, methods=["POST", "OPTIONS"]),
                             Route("/agent/connect", connect, methods=["POST", "OPTIONS"]),
                             Route("/api/conversations", conversations, methods=["GET", "OPTIONS"]),
-                            Route("/api/conversations/{thread}", forget, methods=["DELETE", "OPTIONS"]),
+                            Route("/api/conversations/{thread}", forget, methods=["DELETE", "PATCH", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
                             Route("/api/connections", connections, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/connections/test", test_connection, methods=["POST", "OPTIONS"]),

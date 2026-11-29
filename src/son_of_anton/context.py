@@ -145,7 +145,7 @@ class ResultGate:
     cached prompt prefix valid.
     """
 
-    PAGED = {"read_file", "read_scratch", "delegate", "drive_read"}  # these already bound their own size
+    PAGED = {"read_file", "read_scratch", "delegate", "drive_read", "drawing_guide"}  # these already bound their own size
 
     def __init__(self, scratchpad=None, limit_chars=8000, messages=()):
         self.scratchpad, self.limit = scratchpad, limit_chars
