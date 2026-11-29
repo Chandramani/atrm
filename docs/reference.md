@@ -78,7 +78,7 @@ OPENAI_API_KEY=...
 Everything else is the same: tools, approvals, the handling of outside content, memory, sub-agents, skills and the web interface. Conversations are saved in one format whatever the provider, so a session started on one can be continued on the other.
 
 - **What differs.** OpenAI caches a repeated prompt by itself, so there is no cache-write charge. Web research uses OpenAI's own web search. Set the prices under `[pricing]` to your model's, and `small_input` and `small_output` to those of any smaller model you name for `subagent_model` or `web_research_model`.
-- **OpenAI-compatible servers.** `base_url` points him at another server that speaks the Chat Completions API, such as a local model: `base_url = "http://localhost:11434/v1"`. No key is needed when `base_url` is set. Web research needs OpenAI itself. A model has to be good at calling tools for him to be useful.
+- **OpenAI-compatible servers.** With OpenAI itself he uses its Responses API, which its current models need for tool calls. `base_url` points him at another server that speaks the older Chat Completions API, such as a local model: `base_url = "http://localhost:11434/v1"`. No key is needed when `base_url` is set. Web research needs OpenAI itself. A model has to be good at calling tools for him to be useful.
 - **How it is built.** The agent is written against one interface, Anthropic's `messages.create`. `providers.py` presents that interface for OpenAI and translates each request and reply, so nothing else in the code knows which provider is in use.
 
 ## Settings

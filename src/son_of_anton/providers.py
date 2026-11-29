@@ -7,8 +7,9 @@ agent, the saved sessions and the tests know nothing about it.
 
 OpenAI is spoken to over its REST API with the HTTP client already used elsewhere:
 
-- The agent loop uses Chat Completions, which OpenAI-compatible servers also offer, so
-  `base_url` can point at one of those.
+- With OpenAI itself, the agent loop uses the Responses API. Its current models refuse tool
+  calls over Chat Completions when they reason, which they do by default.
+- With `base_url` set, it uses Chat Completions, the API that OpenAI-compatible servers offer.
 - Web research uses the Responses API with OpenAI's web search tool.
 """
 
@@ -93,6 +94,49 @@ def to_chat_tools(tools):
             for tool in tools or [] if "input_schema" in tool]
 
 
+def to_response_items(messages):
+    """A conversation in Anthropic's shape as Responses API input items. A tool call and its
+    result are items of their own, tied together by the call's id."""
+    items = []
+    for message in messages:
+        role, content = message["role"], message["content"]
+        if isinstance(content, str):
+            items.append({"role": role, "content": content})
+            continue
+        if role == "assistant":
+            for block in content:
+                if block.get("type") == "text" and block.get("text"):
+                    items.append({"role": "assistant", "content": block["text"]})
+                elif block.get("type") == "tool_use":
+                    items.append({"type": "function_call", "call_id": block["id"], "name": block["name"],
+                                  "arguments": json.dumps(block.get("input") or {}, ensure_ascii=False)})
+            continue
+        for block in content:
+            if block.get("type") == "tool_result":
+                items.append({"type": "function_call_output", "call_id": block["tool_use_id"],
+                              "output": text_of(block.get("content") or "")})
+        said = "\n".join(b["text"] for b in content if b.get("type") == "text" and b.get("text"))
+        if said:
+            items.append({"role": "user", "content": said})
+    return items
+
+
+def to_response_tools(tools):
+    return [{"type": "function", "name": tool["name"], "description": tool.get("description", ""), "strict": False,
+             "parameters": tool.get("input_schema") or {"type": "object", "properties": {}}}
+            for tool in tools or [] if "input_schema" in tool]
+
+
+def arguments_of(raw):
+    try:
+        arguments = json.loads(raw or "{}")
+    except ValueError:
+        arguments = None
+    if not isinstance(arguments, dict):  # checked against the tool's schema, which tells the model what was wrong
+        arguments = {"invalid_arguments": str(raw)[:500]}
+    return arguments
+
+
 def usage_of(prompt, completion, cached, searches=0):
     """Token counts in Anthropic's terms: cached input is counted apart from the rest."""
     return SimpleNamespace(input_tokens=max(prompt - cached, 0), output_tokens=completion,
@@ -109,13 +153,8 @@ def from_chat(data):
         blocks.append(Part(type="text", text=message["content"]))
     for call in message.get("tool_calls") or []:
         function = call.get("function") or {}
-        try:
-            arguments = json.loads(function.get("arguments") or "{}")
-        except ValueError:
-            arguments = None
-        if not isinstance(arguments, dict):  # checked against the tool's schema, which tells the model what was wrong
-            arguments = {"invalid_arguments": str(function.get("arguments"))[:500]}
-        blocks.append(Part(type="tool_use", id=call.get("id") or f"call_{len(blocks)}", name=function.get("name", ""), input=arguments))
+        blocks.append(Part(type="tool_use", id=call.get("id") or f"call_{len(blocks)}", name=function.get("name", ""),
+                           input=arguments_of(function.get("arguments"))))
     finish = choice.get("finish_reason")
     if any(block["type"] == "tool_use" for block in blocks):
         reason = "tool_use"
@@ -128,12 +167,15 @@ def from_chat(data):
 
 
 def from_responses(data):
-    """A Responses API reply to a web research question, in the shape Anthropic's web search has:
-    text with its citations, and the number of searches made."""
+    """A Responses API reply in Anthropic's shape: text, tool calls, and for web research the
+    citations and the number of searches made. The model's reasoning items are not kept."""
     blocks, searches = [], 0
     for item in data.get("output") or []:
         if item.get("type") == "web_search_call":
             searches += 1
+        elif item.get("type") == "function_call":
+            blocks.append(Part(type="tool_use", id=item.get("call_id") or item.get("id") or f"call_{len(blocks)}",
+                               name=item.get("name", ""), input=arguments_of(item.get("arguments"))))
         elif item.get("type") == "message":
             for part in item.get("content") or []:
                 if part.get("type") == "output_text" and part.get("text"):
@@ -144,6 +186,8 @@ def from_responses(data):
     cached = (used.get("input_tokens_details") or {}).get("cached_tokens") or 0
     incomplete = (data.get("incomplete_details") or {}).get("reason")
     reason = {"max_output_tokens": "max_tokens", "content_filter": "refusal"}.get(incomplete, "end_turn")
+    if any(block["type"] == "tool_use" for block in blocks):
+        reason = "tool_use"
     return SimpleNamespace(content=blocks, stop_reason=reason,
                            usage=usage_of(used.get("input_tokens") or 0, used.get("output_tokens") or 0, cached, searches))
 
@@ -174,11 +218,20 @@ class OpenAIMessages:
         search = next((tool for tool in tools or [] if str(tool.get("type", "")).startswith("web_search")), None)
         if search:
             return from_responses(await self.owner.post("/responses", self.research(model, max_tokens, system, messages, search)))
-        body = {"model": model, "messages": to_chat_messages(system, messages), self.owner.limit_name: max_tokens}
-        offered = to_chat_tools(tools)
+        if self.owner.compatible:
+            body = {"model": model, "messages": to_chat_messages(system, messages), "max_tokens": max_tokens}
+            offered = to_chat_tools(tools)
+            if offered:
+                body["tools"] = offered
+            return from_chat(await self.owner.post("/chat/completions", body))
+        # Nothing is kept on OpenAI's side: the whole conversation is sent each time, as with Anthropic.
+        body = {"model": model, "input": to_response_items(messages), "max_output_tokens": max_tokens, "store": False}
+        if system:
+            body["instructions"] = system
+        offered = to_response_tools(tools)
         if offered:
             body["tools"] = offered
-        return from_chat(await self.owner.post("/chat/completions", body))
+        return from_responses(await self.owner.post("/responses", body))
 
     @staticmethod
     def research(model, max_tokens, system, messages, search):
@@ -186,7 +239,7 @@ class OpenAIMessages:
         if search.get("allowed_domains"):
             tool["filters"] = {"allowed_domains": list(search["allowed_domains"])}
         body = {"model": model, "instructions": system, "input": text_of(messages[0]["content"]),
-                "tools": [tool], "max_output_tokens": max_tokens}
+                "tools": [tool], "max_output_tokens": max_tokens, "store": False}
         if search.get("max_uses"):
             body["max_tool_calls"] = search["max_uses"]
         return body
@@ -198,9 +251,7 @@ class OpenAIClient:
     def __init__(self, api_key=None, base_url=None, max_retries=2, http=None, pause=asyncio.sleep):
         self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
         self.base_url = (base_url or OPENAI_URL).rstrip("/")
-        # OpenAI's own models take the newer name for the output limit; compatible servers
-        # mostly know the older one.
-        self.limit_name = "max_completion_tokens" if self.base_url == OPENAI_URL else "max_tokens"
+        self.compatible = self.base_url != OPENAI_URL  # another server that speaks Chat Completions
         self.max_retries, self.pause = max_retries, pause
         self.http = http or httpx2.AsyncClient(timeout=httpx2.Timeout(600, connect=15))
         self.messages = OpenAIMessages(self)

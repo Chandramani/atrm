@@ -385,7 +385,9 @@ class Agent:
             # is refused by the small model and in a measured run cost several times the tokens.
             search = {"type": "web_search_20250305", "name": "web_search", "max_uses": max_searches}
             if arguments.get("sites"):
-                search["allowed_domains"] = [str(site).strip().lower() for site in arguments["sites"]][:20]
+                # Domains only: a scheme or a path makes the provider refuse the whole search.
+                search["allowed_domains"] = [str(site).strip().lower().split("://")[-1].split("/")[0]
+                                             for site in arguments["sites"]][:20]
             conversation = [{"role": "user", "content": arguments["question"][:2000]}]
             parts, sources, searches = [], {}, 0
             for _ in range(4):  # a long search can pause; sending it back lets it carry on
