@@ -55,7 +55,7 @@ than overwriting another change. Optional description/location fields are preser
 when omitted from updates. Attendees are an explicit complete replacement list.
 
 Drive text replacement does not currently use a version precondition. Use it for
-files controlled by Anton, not concurrently edited collaborative documents. Drive
+files controlled by Son of Anton, not concurrently edited collaborative documents. Drive
 folder restrictions are verified before a write, but external folder moves can
 race that check. Drive trashing a folder also affects its contents and remains
 subject to the approval boundary.

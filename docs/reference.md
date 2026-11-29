@@ -1,0 +1,101 @@
+# Reference
+
+Scheduled runs, how the code is organised, every setting, and how to work on it.
+
+[Back to the README](../README.md)
+
+## Run it on a schedule
+
+Because unattended runs refuse anything not allowlisted, name what the job may do. A cron line for a brief every weekday at 8:
+
+```cron
+0 8 * * 1-5 cd ~/anton && ~/son-of-anton/.venv/bin/anton run "Prepare today's brief" --skill daily-brief --session daily --approve write_file --quiet >> brief.log 2>&1
+```
+
+The exit status is 0 when the task finished, 2 when it hit the step limit, 3 when the model stopped early, and 1 on an error.
+
+## How it works
+
+```text
+instructions + date + memory + skills      task + session history
+        (built to a budget)                         │
+                 └──────────────┬───────────────────┘
+                                ↓
+                    Anthropic Messages API  ←────────────────────┐
+                                ↓ tool calls                     │
+                  schema validation → approval                   │
+                                ↓                                │ results, deduped,
+   workspace tools / MCP tools / memory / sub-agents             │ bulk moved to
+                                ↓                                │ the scratchpad
+                           result gate  ─────────────────────────┘
+                                ↓ no more tool calls
+                           final answer → session saved, run recorded in memory
+```
+
+| File | Owns |
+|---|---|
+| `agent.py` | The loop, the system prompt, stop handling, usage totals, history summarising, sub-agents |
+| `memory.py` | The long-term memory store and the `remember` and `recall` tools |
+| `context.py` | The budgeted prompt builder, the scratchpad, the result gate and tool selection |
+| `tools.py` | The tool registry, validation, approval, and the six workspace tools |
+| `mcp.py` | Connecting to servers, naming and registering their tools, flattening results |
+| `auth.py` | OAuth sign-in for remote servers, the redirect listener, and token storage in the keychain |
+| `google.py` | Read-only sign-in to Google and the Gmail, Calendar and Drive read tools |
+| `safety.py` | Hidden-text removal, provenance of an action's arguments, the quarantine reader's briefs and vault, and the action log |
+| `skills.py` | Loading built-in and user skills |
+| `settings.py` | Adding and removing MCP servers in `anton.toml` for the web interface, with tokens kept in `.env` |
+| `server.py` | The web interface's server: an AG-UI endpoint that streams what the agent does and pauses for approvals |
+| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `ui`, `run` and `chat` commands, and the session setup both interfaces share |
+
+Design points:
+
+- **Tool arguments stay one dict.** A handler receives the model's arguments as a single value, so nothing the model sends can change which tool runs. An allowlisted tool cannot be used to reach another tool on the same server.
+- **Progress is saved after every step.** An interrupted run keeps what it did. A history that ends on tool calls with no results is repaired on the next run by appending "interrupted" results, so the record stays append-only.
+- **Early stops are answers, not crashes.** A reply cut off at the output limit, a refusal or a full context each end the run with a plain explanation and a distinct exit status.
+- **The prompt prefix is cached.** The system prompt carries the date at day precision and the tools are sent in a fixed order, so each step reuses the cached prefix of the one before.
+- **Long sessions are summarised.** When a session's context passes `compact_at_tokens`, the older history is replaced by a summary, the latest exchanges are kept, and the full transcript is archived beside it. `--compact` does it on demand.
+- **The prompt is built once per session.** A memory saved part-way through a chat takes effect from the next session, so the cached prefix is not thrown away mid-conversation.
+- **Injection is contained, not just discouraged.** Outside content is marked, and reading any suspends the allowlists for the rest of the session and for anything written during it. The tests use a scripted model that obeys every injected instruction, and assert that nothing it tries gets through.
+- **MCP results are sent as text.** The model reads a tool's text output, not the protocol envelope around it.
+
+## Settings
+
+`anton.toml`, with paths relative to the file:
+
+| Setting | Meaning |
+|---|---|
+| `model` | The model to use. The example uses `claude-sonnet-5-5`. |
+| `workspace` | The only folder the built-in file tools can read or change |
+| `skills_dir` | Your own skills |
+| `max_steps` | Model turns per task, 1 to 100 |
+| `max_tokens` | The longest single reply |
+| `auto_approve_tools` | Tools that run without asking, until outside content is read |
+| `allow_after_untrusted` | Tools that keep running unasked even after outside content is read |
+| `max_actions_after_untrusted` | The most changing actions a task may take after outside content is read |
+| `untrusted_paths` | Workspace folders that hold outside content |
+| `quarantine_outside_content` | `"auto"` (the default), `"all"` or `"off"`: which outside content a tool-less model reads on the agent's behalf |
+| `egress_max_chars` | After outside content, a tool that can send asks before sending more than this |
+| `compact_at_tokens` | Summarise a session's history past this size |
+| `memory`, `memory_budget_tokens`, `record_episodes` | Long-term memory on or off, how much of it goes in the prompt, and whether each run leaves a record |
+| `offload_chars` | A tool result longer than this goes to the scratchpad |
+| `max_tools` | Offer only the best-matching tools when there are more than this |
+| `web_research`, `web_research_max_searches` | Web research on or off, and the most searches per question |
+| `subagents`, `subagent_model`, `subagent_max_steps`, `max_subagents` | Sub-agents on or off, their model, and their limits |
+| `token_store` | Where OAuth tokens are kept: `keychain` (the default) or `file` |
+| `[google]` | Read-only Gmail, Calendar and Drive: the OAuth client and which services |
+| `[pricing]` | Prices per million tokens, used only to print what a run cost |
+| `[mcp_servers.*]` | One block per MCP server |
+
+## Development
+
+```sh
+pip install -e '.[dev]'
+ruff check .
+pytest -q
+```
+
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), web research (the isolated call, its sources, and the review of the question), the web server (streaming, approvals that pause and resume, access control, adding and removing connections), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+
+A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
+
+References: [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [Anthropic tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview).
