@@ -54,7 +54,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from . import cli, settings
+from . import auth, cli, settings
 from .mcp import MCPConnections
 from .safety import ActionLog
 from .tools import Registry
@@ -647,7 +647,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         try:
             wanted = section.get("services", list(settings.GOOGLE_SERVICES))
             services = [name for name in client.services() if name in wanted]
-        except Exception as error:  # a token that can do more than read is refused here
+        except (auth.LoginRequired, ValueError, KeyError) as error:  # such as a token that can do more than read
             return {"state": "signed_out", "services": [], "reason": str(error)}
         return {"state": "connected" if services else "signed_out", "services": services, "reason": ""}
 
