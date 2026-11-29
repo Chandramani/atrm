@@ -7,7 +7,7 @@ import {
   useDefaultRenderTool,
   useInterrupt,
 } from "@copilotkit/react-core/v2";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 import { type Connection, Connections } from "./connections";
@@ -224,6 +224,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   return (
     <ToolNotes.Provider value={state.tools ?? {}}>
     <Session.Provider value={{ outside: state.outside_content ?? null, ask }}>
+    <SkillInUse.Provider value={{ skill, stop: () => setSkill(null) }}>
     <div className={`soa-app ${sidebar ? "" : "soa-app-wide"}`}>
       <Sidebar conversations={conversations ?? []} current={threadId} forget={forget} relabel={relabel} hide={() => setSidebar(false)}
                open={(id) => { openThread(id); if (narrow()) setSidebar(false); }}
@@ -263,8 +264,9 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
         <div className="soa-main">
           <main className={`soa-chat ${fresh ? "soa-chat-fresh" : ""}`}>
             <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
-                         labels={{ chatInputPlaceholder: "Ask Son of Anton anything…", chatInputToolbarAddButtonLabel: "Skills and connections" }}
-                         input={{ toolsMenu: menu }} />
+                         labels={{ chatInputPlaceholder: skill ? `Ask Son of Anton, following ${skill}…` : "Ask Son of Anton anything…",
+                                   chatInputToolbarAddButtonLabel: "Skills and connections" }}
+                         input={{ toolsMenu: menu, disclaimer: BelowTheBox }} />
             {fresh ? <Hero starters={starters} ask={ask} connect={info.google_status && !google ? () => setView("connections") : undefined} /> : null}
           </main>
           {view ? (
@@ -276,8 +278,22 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
         </div>
       </div>
     </div>
+    </SkillInUse.Provider>
     </Session.Provider>
     </ToolNotes.Provider>
+  );
+}
+
+// The line under the message box. While a skill is on it says so, right where the next message is typed.
+const SkillInUse = createContext<{ skill: string | null; stop: () => void }>({ skill: null, stop: () => {} });
+function BelowTheBox() {
+  const { skill, stop } = useContext(SkillInUse);
+  if (!skill) return <div className="soa-below">AI can make mistakes. Please verify important information.</div>;
+  return (
+    <div className="soa-below">
+      <span className="soa-below-skill"><Icon name="spark" size={13} />Following the skill <strong>{skill}</strong> for what you ask next</span>
+      <button className="soa-link" onClick={stop}>Stop using it</button>
+    </div>
   );
 }
 
