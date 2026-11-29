@@ -319,7 +319,8 @@ def task_from(run_input):
     return ""
 
 
-def create_app(config, base, token=None, dev_origin=None, live_factory=None, max_threads=8, config_path=None):
+def create_app(config, base, token=None, dev_origin=None, live_factory=None, max_threads=8, config_path=None,
+               open_browser=None):
     """The web application. `live_factory(name, approve, observe)` opens a session; the default
     builds a real one, and tests pass their own."""
     token = token or secrets.token_urlsafe(24)
@@ -538,6 +539,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             data["mcp"] = {"connected": sorted(connections.connected) if connections else [],
                            "failed": dict(connections.failed) if connections else {}}
         data["connections"] = listed(thread)
+        data["google_status"] = google_status()
         return cors(JSONResponse(data), request)
 
     # ------------------------------------------------------------ MCP connections
@@ -631,6 +633,68 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         busy = await apply_settings()
         return JSONResponse({"connections": listed(threads.get(request.query_params.get("thread", ""))), "busy": busy})
 
+    # ---------------------------------------------------------------------- Google
+
+    def google_status():
+        """How the Google connection stands: not set up, set up but signed out, or connected."""
+        section = config.get("google")
+        if not section:
+            return {"state": "not_set_up", "services": [], "reason": ""}
+        try:
+            client = cli.google_client(config, base)
+        except cli.UserError as error:
+            return {"state": "not_set_up", "services": [], "reason": str(error)}
+        try:
+            wanted = section.get("services", list(settings.GOOGLE_SERVICES))
+            services = [name for name in client.services() if name in wanted]
+        except Exception as error:  # a token that can do more than read is refused here
+            return {"state": "signed_out", "services": [], "reason": str(error)}
+        return {"state": "connected" if services else "signed_out", "services": services, "reason": ""}
+
+    signing_in = asyncio.Lock()
+
+    @guarded
+    async def google(request):
+        """Save the OAuth client (POST), or disconnect (DELETE): access is revoked and the tokens removed."""
+        if request.method == "GET":
+            return JSONResponse(google_status())
+        if request.method == "DELETE":
+            client = cli.google_client(config, base)
+            if client is not None:
+                try:
+                    await client.logout()
+                finally:
+                    await client.http.aclose()
+            busy = await apply_settings()
+            return JSONResponse({**google_status(), "busy": busy})
+        client, services = settings.clean_google(await request.json())
+        settings.save_google(config_path, client, services)
+        busy = await apply_settings()
+        return JSONResponse({**google_status(), "busy": busy})
+
+    @guarded
+    async def google_sign_in(request):
+        """Sign in through the browser on this machine, asking Google for read-only access."""
+        from .auth import DEFAULT_PORT, LoginRequired
+        from .google import wanted_scopes
+
+        client = cli.google_client(config, base)
+        if client is None:
+            raise settings.SettingsError("Add the Google OAuth client first.")
+        if signing_in.locked():
+            raise settings.SettingsError("A Google sign-in is already open in your browser. Finish it there.")
+        section = config["google"]
+        try:
+            async with signing_in:
+                await client.login(wanted_scopes(section), int(section.get("oauth_port", DEFAULT_PORT)),
+                                   open_browser=open_browser, say=lambda text: None)
+        except (LoginRequired, TimeoutError, OSError) as error:
+            raise settings.SettingsError(f"Could not sign in to Google: {error}") from None
+        finally:
+            await client.http.aclose()
+        busy = await apply_settings()
+        return JSONResponse({**google_status(), "busy": busy})
+
     async def page(request):
         index = WEB / "index.html"
         if not index.exists():
@@ -658,6 +722,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                             Route("/api/conversations", conversations, methods=["GET", "OPTIONS"]),
                             Route("/api/conversations/{thread}", forget, methods=["DELETE", "PATCH", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
+                            Route("/api/google", google, methods=["GET", "POST", "DELETE", "OPTIONS"]),
+                            Route("/api/google/login", google_sign_in, methods=["POST", "OPTIONS"]),
                             Route("/api/connections", connections, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/connections/test", test_connection, methods=["POST", "OPTIONS"]),
                             Route("/api/connections/{name}/login", sign_in, methods=["POST", "OPTIONS"]),

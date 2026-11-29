@@ -190,3 +190,10 @@ body { background: var(--soa-bg); color: var(--soa-ink); font: 14px/1.5 -apple-s
 .soa-button:hover { border-color: var(--soa-accent); }
 .soa-primary { background: var(--soa-accent); border-color: var(--soa-accent); color: var(--soa-on-accent); }
 .soa-deny { color: var(--soa-bad-ink); }
+.soa-hero-connect { display: inline-flex; align-items: center; gap: 7px; margin-top: 18px; padding: 7px 14px; border-radius: 999px;
+  border: 1px dashed var(--soa-line); background: none; color: var(--soa-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.soa-hero-connect:hover { border-color: var(--soa-accent); border-style: solid; color: var(--soa-accent); }
+.soa-google-note { margin: 6px 0; }
+.soa-steps { margin: 0; padding-left: 18px; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+.soa-steps a { color: var(--soa-accent); }
+.soa-form input[type=file] { padding: 5px; font-size: 12px; }

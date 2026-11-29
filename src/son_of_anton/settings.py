@@ -5,6 +5,7 @@ is never written to anton.toml: it goes into the private .env file beside it, an
 refer to it by name.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -127,3 +128,55 @@ def describe(name, block, connected=None, failed=None):
             "args": list(block.get("args", [])), "auth": auth, "status": status, "reason": reason,
             "tools": tools, **{key: list(block.get(key, [])) for key in LISTS},
             **{key: bool(block.get(key, False)) for key in FLAGS}, "private": block.get("private", True)}
+
+
+GOOGLE_SERVICES = ("gmail", "calendar", "drive")
+GOOGLE_FILE = "google_client.json"
+
+
+def clean_google(given):
+    """(the OAuth client as it will be saved, the services to ask for), from what the interface sent.
+
+    The client is the file Google Cloud gives for an OAuth client of type "Desktop app".
+    """
+    client = given.get("credentials")
+    if isinstance(client, str):
+        try:
+            client = json.loads(client)
+        except ValueError:
+            client = None
+    entry = client.get("installed") or client.get("web") or client if isinstance(client, dict) else None
+    if not isinstance(entry, dict) or not str(entry.get("client_id", "")).endswith(".apps.googleusercontent.com"):
+        raise SettingsError("That is not a Google OAuth client file. In Google Cloud, create an OAuth client "
+                            "of type Desktop app and download its JSON.")
+    if "web" in client and "installed" not in client:
+        raise SettingsError('That client is of type "Web application". Create one of type "Desktop app": '
+                            "it signs in through this computer and needs no public address.")
+    services = given.get("services") or list(GOOGLE_SERVICES)
+    if not isinstance(services, list) or not services or set(services) - set(GOOGLE_SERVICES):
+        raise SettingsError("Choose from gmail, calendar and drive.")
+    kept = {"installed": {key: entry[key] for key in ("client_id", "client_secret", "project_id") if entry.get(key)}}
+    return kept, [name for name in GOOGLE_SERVICES if name in services]
+
+
+def save_google(path, client, services):
+    """Keep the OAuth client in a private file beside the settings, and point [google] at it.
+
+    Settings already under [google], such as the mail it may read, are kept.
+    """
+    import tomlkit
+
+    path = Path(path)
+    target = path.with_name(GOOGLE_FILE)
+    target.write_text(json.dumps(client, indent=1))
+    target.chmod(0o600)
+    document = tomlkit.parse(path.read_text())
+    section = document.get("google")
+    if section is None:
+        section = tomlkit.table()
+        document["google"] = section
+    for key in ("client_id", "client_secret"):
+        section.pop(key, None)
+    section["credentials_file"] = GOOGLE_FILE
+    section["services"] = services
+    path.write_text(tomlkit.dumps(document))

@@ -316,3 +316,58 @@ def test_bad_google_settings_are_explained(project, monkeypatch, capsys):  # noq
     assert "Google is not set up: [google] needs credentials_file, or client_id and client_secret." in capsys.readouterr().err
     assert anton(monkeypatch, "run", "hi", scripted=fake_client(response([text("ok")]))) == 0
     assert "Google: not available" in capsys.readouterr().err
+
+
+async def test_google_is_set_up_signed_in_and_disconnected_from_the_web_interface(tmp_path, monkeypatch):
+    pytest.importorskip("tomlkit")
+    import tomllib
+
+    from conftest import fake_client, response, text
+    from test_cli import Client
+    from test_server import TOKEN, http
+
+    from son_of_anton import cli
+    from son_of_anton.server import create_app
+
+    path = tmp_path / "anton.toml"
+    path.write_text(f'model = "m"\ntoken_store = "file"\n\n# mine\n[google]\noauth_port = {free_port()}\ngmail_query = "label:inbox"\n')
+    monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(fake_client(response([text("ok")]))))
+    fake, real = FakeGoogle(), cli.google_client
+
+    def google_client(config, base):  # the real set-up checks, with Google itself played by the fake
+        client = real(config, base)
+        if client is not None:
+            client.http = httpx2.AsyncClient(transport=httpx2.MockTransport(fake))
+        return client
+
+    monkeypatch.setattr(cli, "google_client", google_client)
+    open_url, visited = browser_approves()
+    config, base = cli.load_config(path)
+    downloaded = {"installed": {"client_id": "123-abc.apps.googleusercontent.com", "client_secret": "shh", "project_id": "p",
+                                "redirect_uris": ["http://localhost"], "auth_uri": "https://accounts.google.com/o/oauth2/auth"}}
+    async with http(create_app(config, base, token=TOKEN, config_path=path, open_browser=open_url)) as client:
+        assert (await client.get("/api/google")).json()["state"] == "not_set_up"
+        assert (await client.post("/api/google/login")).status_code == 400                       # nothing to sign in with yet
+        for bad in ({"credentials": "not json"}, {"credentials": {"installed": {"client_id": "x"}}},
+                    {"credentials": {"web": downloaded["installed"]}}, {"credentials": downloaded, "services": ["photos"]}):
+            assert (await client.post("/api/google", json=bad)).status_code == 400
+        assert not (tmp_path / "google_client.json").exists()
+        assert (await client.post("/api/google", json={"credentials": json.dumps(downloaded), "services": ["calendar", "gmail"]})).json()["state"] == "signed_out"
+        kept = tmp_path / "google_client.json"
+        assert json.loads(kept.read_text()) == {"installed": {"client_id": "123-abc.apps.googleusercontent.com", "client_secret": "shh", "project_id": "p"}}
+        assert kept.stat().st_mode & 0o777 == 0o600
+        saved = tomllib.loads(path.read_text())["google"]
+        assert saved["credentials_file"] == "google_client.json" and saved["services"] == ["gmail", "calendar"]
+        assert saved["gmail_query"] == "label:inbox" and "# mine" in path.read_text() and "shh" not in path.read_text()
+
+        signed = (await client.post("/api/google/login")).json()
+        assert signed["state"] == "connected" and signed["services"] == ["gmail", "calendar"]
+        asked = parse_qs(urlsplit(visited[0]).query)
+        assert asked["client_id"] == ["123-abc.apps.googleusercontent.com"]
+        assert set(asked["scope"][0].split()) == {SCOPES["gmail"], SCOPES["calendar"]}           # read-only, and only what was chosen
+        assert (await client.get("/api/info")).json()["google_status"]["state"] == "connected"
+        assert (await client.post("/api/google/login", headers={"x-soa-token": "wrong"})).status_code == 403
+
+        assert (await client.delete("/api/google")).json()["state"] == "signed_out"
+        assert ("POST", "oauth2.googleapis.com", "/revoke", {}) in fake.requests                 # access is revoked at Google too
+        assert "google:tokens" not in (tmp_path / ".anton/tokens.json").read_text()

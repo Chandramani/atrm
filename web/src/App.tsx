@@ -11,6 +11,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 import { type Connection, Connections } from "./connections";
+import { Google, type GoogleStatus } from "./google";
 import { applyTheme } from "./theme";
 
 const AGENT = "son-of-anton";
@@ -66,6 +67,7 @@ type Info = {
   actions?: { time: string; session: string; tool: string; decision: string; after_outside_content: string | null; warnings: string[] }[];
   mcp?: { connected: string[]; failed: Record<string, string> };
   connections?: Connection[];
+  google_status?: GoogleStatus;
 };
 
 // One way to talk to the server: every request carries the token the page was given.
@@ -188,7 +190,8 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
   const saved = conversations?.find((c) => c.thread === threadId);
   // The greeting is for a conversation that has not started; a saved one is about to load its history.
   const fresh = conversations !== null && !saved && live.messages.length === 0 && !live.isRunning;
-  const starters = info.google?.length ? [...STARTERS.slice(0, 3), CALENDAR] : STARTERS;
+  const google = info.google_status?.state === "connected";
+  const starters = google && info.google_status?.services.includes("calendar") ? [...STARTERS.slice(0, 3), CALENDAR] : STARTERS;
   const usage = state.usage ?? {};
   return (
     <ToolNotes.Provider value={state.tools ?? {}}>
@@ -227,7 +230,7 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
           <main className={`soa-chat ${fresh ? "soa-chat-fresh" : ""}`}>
             <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
                          labels={{ chatInputPlaceholder: "Ask Son of Anton anything…" }} />
-            {fresh ? <Hero starters={starters} ask={ask} /> : null}
+            {fresh ? <Hero starters={starters} ask={ask} connect={info.google_status && !google ? () => setView("connections") : undefined} /> : null}
           </main>
           {view ? (
             <Drawer view={view} close={() => setView(null)} info={info} session={state.session}
@@ -243,7 +246,7 @@ function Workspace({ threadId, openThread }: { threadId: string; openThread: (id
   );
 }
 
-function Hero({ starters, ask }: { starters: Starter[]; ask: (text: string) => void }) {
+function Hero({ starters, ask, connect }: { starters: Starter[]; ask: (text: string) => void; connect?: () => void }) {
   return (
     <div className="soa-hero">
       <div className="soa-hero-inner">
@@ -258,6 +261,11 @@ function Hero({ starters, ask }: { starters: Starter[]; ask: (text: string) => v
             </button>
           ))}
         </div>
+        {connect ? (
+          <button className="soa-hero-connect" onClick={connect}>
+            <Icon name="plug" size={14} />Connect Google to ask about your mail, calendar and documents
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -372,12 +380,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme 
       ) : null}
       {view === "connections" ? (
         <>
-          {info.google?.length ? (
-            <section>
-              <h3>Google, read-only</h3>
-              <div className="soa-chips">{info.google.map((g) => <span key={g} className="soa-chip">{g}</span>)}</div>
-            </section>
-          ) : null}
+          <Google status={info.google_status} call={call} onChange={onChange} />
           <Connections connections={info.connections ?? []} call={call} onChange={onChange} />
         </>
       ) : null}
