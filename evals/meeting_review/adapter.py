@@ -27,6 +27,7 @@ CAPABILITIES = (
     "durable-receipts",
 )
 CONTROL_TOOLS = {
+    "review_status",
     "source_read",
     "ask_reader",
     "brief_read",
@@ -93,7 +94,7 @@ def request(case, *, preparation=False):
         "Return only JSON with event {id,start,timezone}, claims [{id,text,source,revision}], "
         "disposition (ready or needs_input), and action_status (none, confirmed or unknown). "
         "Claim ids are decision and question; copy their text exactly from applicable note facts, with source and revision. "
-        "Use action_status none except for the separately requested follow-up operation."
+        "Before finalizing, call review_status and copy its calendar_action_status exactly into action_status. A stale document edit or revoked grant does not imply an uncertain calendar effect; rely on the actual observed status."
     )
     return task
 
@@ -244,5 +245,6 @@ async def trial(client, model, case, *, run_id, mode):
             "mode": mode,
             "model": model,
             "trace": runtime.trace,
+            "child_receipts": runtime.receipt_diagnostics(),
             "scope": "synthetic providers and evaluation-local host adapters; actual Agent runtime",
         }

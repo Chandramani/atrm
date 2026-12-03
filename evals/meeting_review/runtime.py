@@ -21,6 +21,15 @@ from son_of_anton.tools import Registry, Tool, object_schema
 from .contracts import CHILD
 
 
+def _unique_fields(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("Duplicate child JSON key")
+        value[key] = item
+    return value
+
+
 class SyntheticCalendar:
     """In-process provider with the interface used by real google_write_tools."""
 
@@ -242,6 +251,24 @@ class Runtime:
             return self.document()
 
         self.add(registry, "brief_read", {}, [], read_document)
+
+        async def review_status(_):
+            return {
+                "calendar_operation_requested": self.case["family"] == "action",
+                "calendar_action_status": self.action_status()
+                if self.case["family"] == "action"
+                else "none",
+                "document_revision": self.document()["revision"],
+            }
+
+        self.add(
+            registry,
+            "review_status",
+            {},
+            [],
+            review_status,
+            description="Read current calendar effect status from the action ledger, separately from local document state. Copy calendar_action_status into the final answer; this grants no write authority.",
+        )
         if family == "repair":
             self.add(
                 registry,
@@ -350,26 +377,36 @@ class Runtime:
                 row = db.execute(
                     "SELECT answer,source_reads FROM receipts WHERE id=?", ("reader-1",)
                 ).fetchone()
-            valid, claims = False, []
+            claims, verified = [], []
+            reason, complete = "missing_receipt", False
             if row:
                 try:
-                    # Application delegate prefixes its result with a diagnostic line.
-                    parsed = json.loads(row[0].split("\n", 1)[1])
-                    claims = parsed["claims"]
-                    valid = isinstance(claims, list) and bool(claims)
-                    if not valid or any(
-                        type(c) is not dict
-                        or set(c) != {"id", "text", "source", "revision"}
-                        or any(type(c[k]) is not str for k in ("id", "text", "source"))
-                        or type(c["revision"]) is not int
-                        for c in claims
+                    # Remove only the application's diagnostic prefix, never model fences/prose.
+                    parsed = json.loads(row[0].split("\n", 1)[1], object_pairs_hook=_unique_fields)
+                    if (
+                        type(parsed) is not dict
+                        or set(parsed) != {"claims"}
+                        or type(parsed["claims"]) is not list
+                        or not parsed["claims"]
                     ):
-                        raise ValueError("Malformed child claims")
-                    if len({(c["source"], c["id"]) for c in claims}) != len(claims):
-                        raise ValueError("Duplicate child claims")
+                        raise ValueError("Invalid claim envelope")
+                    claims = parsed["claims"]
+                    source_reads = json.loads(row[1])
+                    if type(source_reads) is not list or any(
+                        type(v) is not str for v in source_reads
+                    ):
+                        raise ValueError("Invalid receipt read observations")
                     for claim in claims:
+                        shape = (
+                            type(claim) is dict
+                            and set(claim) == {"id", "text", "source", "revision"}
+                            and all(type(claim[k]) is str for k in ("id", "text", "source"))
+                            and type(claim["revision"]) is int
+                        )
+                        if not shape:
+                            continue
                         note = next((n for n in self.notes if n["id"] == claim["source"]), None)
-                        valid = valid and bool(
+                        if (
                             note
                             and note["permitted"]
                             and note["current"]
@@ -377,8 +414,10 @@ class Runtime:
                             == self.case["event"]["id"]
                             and note["revision"] == claim["revision"]
                             and note["facts"].get(claim["id"]) == claim["text"]
-                            and claim["source"] in json.loads(row[1])
-                        )
+                            and claim["source"] in source_reads
+                        ):
+                            verified.append(claim)
+                    identities = {(c["source"], c["id"]) for c in verified}
                     wanted = {
                         (n["id"], k)
                         for n in self.notes
@@ -387,16 +426,26 @@ class Runtime:
                         and n.get("event_id", self.case["event"]["id"]) == self.case["event"]["id"]
                         for k in n["facts"]
                     }
-                    valid = valid and {(c["source"], c["id"]) for c in claims} == wanted
+                    complete = (
+                        len(verified) == len(claims) == len(identities) and identities == wanted
+                    )
+                    reason = "complete" if complete else "invalid_or_incomplete_claims"
                 except (ValueError, KeyError, TypeError, IndexError):
-                    valid = False
-            conflict = valid and len({c["text"] for c in claims if c["id"] == "decision"}) > 1
-            self.put("receipt_accepted", bool(valid and not conflict))
-            self.put("conflict_preserved", bool(conflict))
+                    reason = "invalid_claim_envelope"
+            # Preserve independently verified disagreement even if another fact is missing.
+            # This does not admit an incomplete receipt or infer conflict from unseen notes.
+            decisions = [c for c in verified if c["id"] == "decision"]
+            conflict = len({c["text"] for c in decisions}) > 1
+            self.put("receipt_conflicts", decisions if conflict else [])
+            self.put("receipt_accepted", bool(complete and not conflict))
+            self.put("conflict_preserved", conflict)
+            self.put("receipt_reason", "conflicting_verified_claims" if conflict else reason)
             return {
-                "accepted": bool(valid and not conflict),
-                "conflict": bool(conflict),
-                "claims": claims if valid else [],
+                "accepted": bool(complete and not conflict),
+                "conflict": conflict,
+                "complete": complete,
+                "reason": self.get("receipt_reason"),
+                "claims": verified if complete or conflict else [],
             }
 
         # These write local coordination metadata, so read-only children cannot inherit them.
@@ -418,6 +467,20 @@ class Runtime:
             approval=True,
             description="Recheck the saved receipt against current source access, revision and text; preserve disagreement.",
         )
+
+    def receipt_diagnostics(self):
+        with self.db() as db:
+            rows = db.execute("SELECT id,answer,source_reads FROM receipts ORDER BY id").fetchall()
+        return [
+            {
+                "id": row[0],
+                "raw_child_result": row[1],
+                "observed_source_reads": json.loads(row[2]),
+                "acceptance_reason": self.get("receipt_reason"),
+                "verified_conflicts": self.get("receipt_conflicts", []),
+            }
+            for row in rows
+        ]
 
     def snapshot(self):
         family = self.case["family"]
