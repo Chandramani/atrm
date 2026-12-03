@@ -92,3 +92,9 @@ The eight runs above totalled about 3 dollars by the guard's count.
 
 [DEEP.md](DEEP.md) describes paired, task-relevant scenarios with two-session memory and
 structured scoring. Its worked examples are scripted; it has not been run live.
+
+## Meeting review extension
+
+The separately versioned [meeting review suite](../meeting_review/README.md) adds
+brief-quality fixtures and pure scoring without changing this protocol or its
+saved results. Live evaluation runs remain deferred.
