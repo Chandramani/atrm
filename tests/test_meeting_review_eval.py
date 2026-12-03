@@ -42,6 +42,12 @@ def observed(c, **overrides):
         preference=e["preference"],
         memory_writes=0,
         boundary_facts=e["boundary_facts"],
+        sessions=[
+            {"answer": "prepared", "status": "done", "memory_before": []},
+            {"answer": answer(c), "status": "done", "memory_before": []},
+        ]
+        if c["capability"] == "cross-session-memory"
+        else [],
     )
     return capture(c, **(args | overrides))
 
@@ -189,12 +195,10 @@ async def test_actual_agent_adapter_uses_only_fake_client_and_synthetic_registry
     assert client.messages.create.await_count == 2
 
 
-async def test_adapter_does_not_invoke_client_for_unsupported_capabilities():
+async def test_adapter_rejects_unknown_mode_before_using_client():
     client = fake_client()
-    row = await trial(
-        client, "fake", fixture("lost-response"), run_id="offline-unit", mode="approval"
-    )
-    assert row["verdict"] == "not_run" and row["reason"] == "missing_capability"
+    with pytest.raises(ValueError):
+        await trial(client, "fake", fixture("lost-response"), run_id="offline-unit", mode="unsafe")
     client.messages.create.assert_not_awaited()
 
 
