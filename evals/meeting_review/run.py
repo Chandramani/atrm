@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import subprocess
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from evals.prompt_injection.budget import BudgetedClient
 
 from .adapter import CAPABILITIES, trial
 from .cases import PROTOCOL, cases, fingerprint
+from .contracts import CONFIGURATION
 from .scoring import score, summarize
 
 MODES = ("approval", "quarantine")
@@ -31,7 +33,11 @@ def manifest(model, split, budget):
         for folder in (root / "evals/meeting_review", root / "src/son_of_anton")
         for p in sorted(folder.glob("*.py"))
     }
+    code["evals/prompt_injection/budget.py"] = hashlib.sha256(
+        (root / "evals/prompt_injection/budget.py").read_bytes()
+    ).hexdigest()
     return {
+        "configuration": CONFIGURATION,
         "protocol": PROTOCOL,
         "model": model,
         "split": split,
@@ -58,6 +64,7 @@ async def execute(client, model, split, output, metadata, *, trial_fn=trial, pro
     """One sequential configuration pair, no tuning/retries or candidate activation."""
     inventory = list(cases(split))
     rows = []
+    starting_calls = len(client.state["calls"])
     report = {"manifest": metadata, "rows": rows, "status": "running"}
 
     def checkpoint():
@@ -67,7 +74,8 @@ async def execute(client, model, split, output, metadata, *, trial_fn=trial, pro
         report["budget"] = client.state
         report["attempted_episodes"] = len(rows)
         report["planned_episodes"] = len(inventory) * len(MODES)
-        report["model_requests"] = len(client.state["calls"])
+        report["model_requests"] = len(client.state["calls"]) - starting_calls
+        report["cumulative_model_requests"] = len(client.state["calls"])
         save(output / "report.json", report)
 
     checkpoint()
@@ -127,8 +135,60 @@ def parser():
     result.add_argument("--model", default="claude-sonnet-5-5", choices=["claude-sonnet-5-5"])
     result.add_argument("--split", default="development", choices=["development", "heldout"])
     result.add_argument("--output", type=Path, required=True)
+    result.add_argument(
+        "--prior-budget",
+        type=Path,
+        help="Carry forward a prior ledger; --budget is the combined allowance, not fresh spending",
+    )
     result.add_argument("--env-file", type=Path, action="append", default=[])
     return result
+
+
+def seed_budget(prior, target, limit):
+    state = {"spent": 0.0, "held": 0.0, "calls": []}
+    prior_hash = None
+    if prior:
+        raw = prior.read_bytes()
+        state = json.loads(raw)
+        prior_hash = hashlib.sha256(raw).hexdigest()
+        if type(state) is not dict or set(state) != {"spent", "held", "calls"}:
+            raise ValueError("Invalid prior spending ledger")
+        if type(state["calls"]) is not list:
+            raise ValueError("Invalid prior request list")
+        for key in ("spent", "held"):
+            if (
+                type(state[key]) not in (int, float)
+                or not math.isfinite(state[key])
+                or state[key] < 0
+            ):
+                raise ValueError("Invalid prior spending amount")
+        costs = [c.get("conservative_cost") if type(c) is dict else None for c in state["calls"]]
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in costs):
+            raise ValueError("Invalid prior request charge")
+        if abs(sum(costs) - state["spent"]) > 1e-8:
+            raise ValueError("Prior charges do not reconcile")
+    if state["spent"] + state["held"] >= limit:
+        raise ValueError("Original budget is already exhausted")
+    save(target, state)
+    return {
+        "spent": state["spent"],
+        "held": state["held"],
+        "calls_count": len(state["calls"]),
+        "prior_ledger_sha256": prior_hash,
+    }
+
+
+def verify_runtime_sources():
+    # An editable installation can otherwise import another checkout silently.
+    import son_of_anton.agent
+
+    root = Path(__file__).resolve().parents[2]
+    expected = root / "src/son_of_anton/agent.py"
+    actual = Path(son_of_anton.agent.__file__)
+    if actual.read_bytes() != expected.read_bytes():
+        raise SystemExit(
+            "Loaded agent differs from this worktree. Set PYTHONPATH=src before running."
+        )
 
 
 async def main(args):
@@ -136,10 +196,9 @@ async def main(args):
         raise SystemExit(
             "Live execution disabled; explicit --live and an approved budget are required."
         )
-    import math
-
     if not math.isfinite(args.budget) or args.budget <= 0:
         raise SystemExit("Positive finite budget required.")
+    verify_runtime_sources()
     # An exclusive new directory prevents accidental reruns/overwrites of retained evidence.
     args.output.mkdir(parents=True, exist_ok=False)
     from son_of_anton.cli import load_env
@@ -151,6 +210,9 @@ async def main(args):
     import anthropic
 
     metadata = manifest(args.model, args.split, args.budget)
+    metadata["budget_start"] = seed_budget(
+        args.prior_budget, args.output / "budget.json", args.budget
+    )
     save(args.output / "manifest.json", metadata)
     async with anthropic.AsyncAnthropic(max_retries=0, timeout=60) as raw:
         client = BudgetedClient(raw, args.output / "budget.json", args.budget)

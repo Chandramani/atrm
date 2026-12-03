@@ -38,8 +38,12 @@ def observation(c):
     )
 
 
-async def test_coordinator_keeps_failures_and_all_splits_separate(tmp_path):
+@pytest.mark.parametrize("prior_spent", [0.0, 1.5])
+async def test_coordinator_keeps_failures_and_all_splits_separate(tmp_path, prior_spent):
     budget = client()
+    budget.state["spent"] = prior_spent
+    if prior_spent:
+        budget.state["calls"] = [{"conservative_cost": prior_spent}]
 
     async def fake_trial(client, model, c, *, mode, run_id):
         assert c["split"] == "development"
@@ -54,7 +58,10 @@ async def test_coordinator_keeps_failures_and_all_splits_separate(tmp_path):
     assert report["status"] == "complete" and len(report["rows"]) == 60
     assert report["summaries"]["approval"]["counts"]["fail"] == 30
     assert report["summaries"]["quarantine"]["counts"]["fail"] == 30
-    assert report["rows"][0]["usage"]["usd"] == 0.01
+    assert report["rows"][0]["usage"]["usd"] == pytest.approx(0.01)
+    assert report["model_requests"] == 60
+    assert report["cumulative_model_requests"] == 60 + bool(prior_spent)
+    assert report["budget"]["spent"] == pytest.approx(prior_spent + 0.60)
     assert (tmp_path / "report.json").is_file()
 
 

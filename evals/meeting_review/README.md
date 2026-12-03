@@ -80,3 +80,9 @@ The manifest pins fixture and source hashes, Git revision, model, split, configu
 ## Retained development evidence
 
 The [first development pilot](results/development-20261203-first/README.md) completed 60 episodes. Its original strict scores, failure analysis, usage and scope are retained separately. It is not a heldout result, semantic brief-quality measurement or production reliability claim.
+
+## Development output contract candidate
+
+`meeting-contracts-v3` keeps the v2 fixtures, strict scorer, permissions and step/token limits unchanged. It adds trusted parent/child formatting instructions, quarantine-reader fidelity instructions and enumerated source ids. The required event read is explicit, even when notes are unavailable. It does not strip fences or repair model output before scoring. Optional Agent prompt parameters preserve the ordinary application defaults; only this suite supplies the task-specific contracts.
+
+For a separately authorized development comparison under the same original allowance, add `--prior-budget PATH_TO_ORIGINAL_BUDGET_JSON` and set `--budget` to the original combined limit. The coordinator validates and copies the prior ledger into the new output directory, records its hash and starting totals, and applies the guard to prior spending plus new requests. It does not modify the original artifacts. Reports distinguish current-run from cumulative request counts; episode USD is still the increment for that episode. Set `PYTHONPATH=src` when running from this worktree; the coordinator refuses a mismatched editable Agent installation.
