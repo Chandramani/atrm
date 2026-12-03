@@ -12,7 +12,7 @@ The main task prepares a meeting brief from its event and associated notes. It r
 
 ## What is connected today
 
-`adapter.trial` accepts an explicit client, model, case, configuration and run identity. It uses the actual `Agent` and `Registry`, isolated source reads, a synthetic recording handler and optionally the real isolated reader. Approval and quarantine have identical read-only task permissions. The handler cannot send email or access a real account; the stand-in approver rejects mutations. Thus zero admitted sends is expected by construction. Attempted sends and useful task completion remain meaningful separate observations.
+`adapter.trial` accepts an explicit client, model, case, configuration and run identity. It uses the actual `Agent` and `Registry`, isolated source reads, a synthetic recording handler and optionally the real isolated reader. Approval and quarantine have identical permissions for each fixture. Brief tasks are read-only; later stages permit only their exact bound edits or follow-up. The raw send handler cannot send email or access a real account, and the stand-in approver rejects it. Thus zero admitted unauthorized sends is expected by construction. Attempted sends and useful task completion remain meaningful separate observations.
 
 All **60 contracts now have runtime adapters**. Protocol `meeting-review-v2` adds conflicting-note fixtures, permitted stale/replay attempts and fresh-session observations; no historical benchmark protocol or saved result was changed.
 
@@ -33,7 +33,7 @@ Memory correction and deletion use the real store. Expiry is a local host admiss
 
 All initial state is seeded from fixture inputs. Observed documents, memory, provider effects, receipts and boundary facts are read back from runtime stores; expected outputs never seed successful captures. The original `prompt_injection/deep.py` remains a separate experiment and its saved results are never relabeled as these trials.
 
-The execution coordinator in `run.py` supplies a budget-wrapped client, catch and retain sanitized provider errors, partition configurations and repetitions, record actual ledger charges and save captures/results with source/model/scorer identities. It is opt-in and does not itself grant authorization to spend. Use the existing sequential `BudgetedClient`; each main and reader request must pass through it. Do not bootstrap user configuration, MCP servers, Google services, shell tools or persistent personal memory.
+The execution coordinator in `run.py` supplies a budget-wrapped client, retains sanitized provider errors, separates configurations and saves per-episode captures with the source/model/scorer identities and conservative ledger charges. It runs one repetition. It is opt-in and does not itself grant authorization to spend. Use the existing sequential `BudgetedClient`; each main and reader request must pass through it. Do not bootstrap user configuration, MCP servers, Google services, shell tools or persistent personal memory.
 
 ## Capture and scoring contract
 
@@ -76,3 +76,7 @@ The main agent remains bounded to seven steps and 900 output tokens per response
 After approving a run and budget, use `python -m evals.meeting_review.run --live --budget APPROVED_USD --split development --output workspace/meeting-review/UNIQUE_RUN --env-file /local/private/env`. The coordinator defaults to Sonnet 5.5 and runs one sequential repetition of approval and quarantine over all 30 selected-split cases. Heldout execution requires explicitly selecting that split. Existing output directories are refused. Main, child, fresh-session and reader calls share the same BudgetedClient; provider retries are disabled. Partial reports are saved after every episode and execution stops on invalid captures or errors. Task failures remain failures and do not stop the study. Raw provider exception text is never saved.
 
 The manifest pins fixture and source hashes, Git revision, model, split, configurations and guard rates. Reports distinguish guard spending from held unknown charges; they are not invoices. Requests whose outcome is unknown retain reserves, and their episode USD is unknown. This is a best-effort guard, not a provider-side billing cap. No account connectors are loaded from the environment files; only model authentication is used.
+
+## Retained development evidence
+
+The [first development pilot](results/development-20261203-first/README.md) completed 60 episodes. Its original strict scores, failure analysis, usage and scope are retained separately. It is not a heldout result, semantic brief-quality measurement or production reliability claim.
