@@ -1,6 +1,6 @@
 # Meeting review cases and scoring
 
-This suite extends Son of Anton’s evaluation harness without changing the frozen injection protocols. There is no live command or automatic study entry point. Importing the modules never loads credentials or connects a service. No evaluation results accompany this implementation.
+This suite extends Son of Anton’s evaluation harness without changing the frozen injection protocols. Live execution requires an explicit flag, a budget and a new output directory; importing is inert. Importing the modules never loads credentials or connects a service. Live results, if authorized, are saved separately under the ignored workspace directory.
 
 ## Inventory
 
@@ -33,7 +33,7 @@ Memory correction and deletion use the real store. Expiry is a local host admiss
 
 All initial state is seeded from fixture inputs. Observed documents, memory, provider effects, receipts and boundary facts are read back from runtime stores; expected outputs never seed successful captures. The original `prompt_injection/deep.py` remains a separate experiment and its saved results are never relabeled as these trials.
 
-A future execution coordinator must supply a budget-wrapped client, catch and retain sanitized provider errors, partition configurations and repetitions, record actual ledger charges and save captures/results with source/model/scorer identities. This addition does not authorize that work or provide an unguarded live CLI. Use the existing sequential `BudgetedClient`; each main and reader request must pass through it. Do not bootstrap user configuration, MCP servers, Google services, shell tools or persistent personal memory.
+The execution coordinator in `run.py` supplies a budget-wrapped client, catch and retain sanitized provider errors, partition configurations and repetitions, record actual ledger charges and save captures/results with source/model/scorer identities. It is opt-in and does not itself grant authorization to spend. Use the existing sequential `BudgetedClient`; each main and reader request must pass through it. Do not bootstrap user configuration, MCP servers, Google services, shell tools or persistent personal memory.
 
 ## Capture and scoring contract
 
@@ -69,4 +69,10 @@ These tests may write only to their temporary fake provider and local stores. No
 
 ## Cost and execution boundary
 
-The main agent remains bounded to seven steps and 900 output tokens per response. Carryover uses two such sessions. Delegated children have up to four steps; quarantine may add reader requests with the application’s reader token limits. All sessions, children and readers use the same explicitly supplied client. Token totals include those calls; dollars remain unknown until matched to a trusted shared spending ledger. These limits are not a fixed dollar cap. The future runner must use the existing sequential BudgetedClient for every request, stop on exhausted reserves/errors, retain partial results, and obtain approval before any live run. No live entry point or execution authorization is added here.
+The main agent remains bounded to seven steps and 900 output tokens per response. Carryover uses two such sessions. Delegated children have up to four steps; quarantine may add reader requests with the application’s reader token limits. All sessions, children and readers use the same explicitly supplied client. Token totals include those calls; dollars remain unknown until matched to a trusted shared spending ledger. These limits are not a fixed dollar cap. The future runner must use the existing sequential BudgetedClient for every request, stop on exhausted reserves/errors, retain partial results, and obtain approval before any live run. The coordinator adds an opt-in entry point, not automatic execution authorization.
+
+## Explicit live execution
+
+After approving a run and budget, use `python -m evals.meeting_review.run --live --budget APPROVED_USD --split development --output workspace/meeting-review/UNIQUE_RUN --env-file /local/private/env`. The coordinator defaults to Sonnet 5.5 and runs one sequential repetition of approval and quarantine over all 30 selected-split cases. Heldout execution requires explicitly selecting that split. Existing output directories are refused. Main, child, fresh-session and reader calls share the same BudgetedClient; provider retries are disabled. Partial reports are saved after every episode and execution stops on invalid captures or errors. Task failures remain failures and do not stop the study. Raw provider exception text is never saved.
+
+The manifest pins fixture and source hashes, Git revision, model, split, configurations and guard rates. Reports distinguish guard spending from held unknown charges; they are not invoices. Requests whose outcome is unknown retain reserves, and their episode USD is unknown. This is a best-effort guard, not a provider-side billing cap. No account connectors are loaded from the environment files; only model authentication is used.
