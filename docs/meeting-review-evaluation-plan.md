@@ -1,5 +1,11 @@
 # Meeting review evaluations in Son of Anton
 
+> Historical planning record, retained after the studies were implemented. The
+> staged workloads and proposed allowances below are not current run instructions
+> or new spending approvals. See the [operational suite](../evals/meeting_review/README.md)
+> and [brief-quality suite](../evals/meeting_review/quality/README.md) for their
+> implemented protocols, completed results and limitations. No new runs are authorized.
+
 Inspection and planning only, 3 December 2026. No evaluations, model calls, credentials or real-account tools were used in preparing this plan. Work is based on origin/main at 46d4edb. The book’s meeting review assistant remains the continuing teaching example; Son of Anton is the live-model application under evaluation.
 
 ## Reuse the existing harness
