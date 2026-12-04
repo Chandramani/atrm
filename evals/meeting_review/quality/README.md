@@ -178,3 +178,12 @@ rates up to $4. The pilot uses guard rates 4,2,10 (input reserve, settled input,
 output), which charge cache hits at full input price and cache writes at the higher
 reserve rate. This is deliberately conservative accounting, not an invoice. The
 newly approved total allowance is $2 across both modes, not $2 per episode.
+
+## Review of the saved pilot outputs
+
+The [authoring review](results/pilot-20261204/author-review.md) finds the required
+facts in all ten saved briefs, but flags ambiguous behavior wording in approval
+and an inadequate evidence link in quarantine. It is a qualitative authoring
+review with per-unit notes, not independent labels or a formal semantic pass.
+The frozen outputs and formal scores are unchanged; no additional model API
+calls were used.

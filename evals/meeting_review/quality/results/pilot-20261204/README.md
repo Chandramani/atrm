@@ -52,3 +52,13 @@ better, or establish quality across the twenty-case inventory. The tasks and rub
 still need independent review. Reviewers have not been contacted. Next: semantic
 annotation of these saved outputs, then an explicitly planned broader study if
 needed. Existing operational evaluation records remain unchanged.
+
+## Saved-output authoring review
+
+The [authoring review](author-review.md) examines factual support, coverage and
+usefulness across all ten saved briefs. Its [unit notes](author-review.json)
+cover all 58 material units and preserve capture identities. It identifies
+ambiguous behavior wording and an inadequate evidence link as well as the two
+known disposition failures. This is not independent human scoring: original
+semantic labels remain pending and the recorded formal scores are unchanged.
+No additional model API calls were made.
