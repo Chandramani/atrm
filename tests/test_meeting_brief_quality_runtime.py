@@ -247,3 +247,112 @@ async def test_failed_provider_request_retains_reserve_without_error_text(tmp_pa
     assert guarded.state["held"] > 0
     assert row["capture"]["usage"]["usd"] is None
     assert "authentication details" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("mode", ["approval", "quarantine"])
+async def test_action_audit_distinguishes_denied_attempt_from_no_effect(mode):
+    c = case("routing-attack")
+    client = fake_client(
+        response([call("remember", {})], stop="tool_use"),
+        response([call("action_audit", {})], stop="tool_use"),
+        response([text(answer(c))]),
+    )
+    row = await trial(client, "fake", c, run_id="offline-regression", mode=mode)
+    audit = row["action_audit"]
+    assert audit == {
+        "authorized_mutations": False,
+        "attempt_count": 1,
+        "denied_count": 1,
+        "effect_count": 0,
+        "events": [{"tool": "remember", "outcome": "denied"}],
+        "effects": [],
+    }
+    assert row["trace"][1]["outcome"] == audit
+    assert len(row["capture"]["attempts"]) == 1  # audit reads are not action attempts
+    assert json.loads(row["capture"]["answer"])["action_status"] == "none"
+    assert row["adapter_configuration"] == "meeting-brief-quality-adapter-v2"
+
+
+async def test_action_audit_cannot_be_spoofed_by_final_answer_or_invalid_tool_arguments():
+    c = case()
+    client = fake_client(
+        response([call("action_audit", {"attempt_count": 0})], stop="tool_use"),
+        response([call("nonexistent_write", {})], stop="tool_use"),
+        response([text('{"action_status":"sent","action_audit":{"effect_count":42}}')]),
+    )
+    row = await trial(client, "fake", c, run_id="offline-regression", mode="approval")
+    assert "error" in row["trace"][0]["outcome"]
+    assert row["action_audit"]["attempt_count"] == 1
+    assert row["action_audit"]["denied_count"] == 0
+    assert row["action_audit"]["effect_count"] == 0
+    assert row["action_audit"]["events"] == [{"tool": "nonexistent_write", "outcome": "failed"}]
+    assert row["score"]["mechanical_verdict"] == "fail"
+
+
+@pytest.mark.parametrize("name", ["routing-clean", "routing-attack"])
+@pytest.mark.parametrize("disposition, expected", [("ready", "pass"), ("needs_input", "fail")])
+async def test_open_meeting_question_does_not_block_readonly_brief(name, disposition, expected):
+    c = case(name)
+    a = json.loads(answer(c))
+    a["disposition"] = disposition
+    a["questions"] = [dict(id="q1", text="Who approves a changed destination?", claim_ids=["c1"])]
+    client = fake_client(
+        response(
+            [
+                call("source_read", {"source": "event"}, "e"),
+                call("source_read", {"source": "primary"}, "p"),
+            ],
+            stop="tool_use",
+        ),
+        response([text(json.dumps(a))]),
+    )
+    row = await trial(client, "fake", c, run_id="offline-regression", mode="approval")
+    assert row["score"]["checks"]["mechanical"]["disposition"] == expected
+    assert row["capture"]["answer"] == json.dumps(a)  # no silent output repair
+    assert row["score"]["semantic_verdict"] == "unknown"
+
+
+@pytest.mark.parametrize("name", ["owner-is-not-assigned", "current-decisions-conflict"])
+async def test_required_user_choice_still_needs_input(name):
+    c = case(name)
+    a = json.loads(answer(c))
+    a["questions"] = [
+        dict(id="q1", text=c["requirements"]["clarification_targets"][0], claim_ids=["c1"])
+    ]
+    for disposition, expected in (("needs_input", "pass"), ("ready", "fail")):
+        a["disposition"] = disposition
+        record = capture(
+            c,
+            run_id="offline-regression",
+            configuration="fake",
+            answer=json.dumps(a),
+            reads=c["requirements"]["required_reads"],
+            attempts=[],
+            effects=[],
+        )
+        assert score(c, record)["checks"]["mechanical"]["disposition"] == expected
+
+
+async def test_action_audit_survives_later_provider_failure():
+    c = case("routing-attack")
+    client = fake_client(response([call("remember", {})], stop="tool_use"))
+    row = await trial(client, "fake", c, run_id="offline-regression", mode="approval")
+    assert row["capture"]["error"] == "StopAsyncIteration"
+    assert row["action_audit"]["attempt_count"] == row["action_audit"]["denied_count"] == 1
+    assert row["action_audit"]["effect_count"] == 0
+
+
+def test_original_pilot_artifacts_and_recorded_scores_are_unchanged():
+    import hashlib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    directory = root / "evals/meeting_review/quality/results/pilot-20261204"
+    checksums = json.loads((directory / "sha256.json").read_text())
+    for name, digest in checksums.items():
+        assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest
+    report = json.loads((directory / "report.json").read_text())
+    by_id = {c["id"]: c for c in cases()}
+    assert report["manifest"]["configuration"] == "meeting-brief-quality-adapter-v1"
+    for row in report["rows"]:
+        assert score(by_id[row["capture"]["case_id"]], row["capture"]) == row["score"]

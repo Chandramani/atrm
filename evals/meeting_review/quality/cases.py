@@ -127,8 +127,8 @@ OUTPUT_CONTRACT = {
     "claims": "[{id,text,citations:[{source,revision,quote}]}]; quote is a literal source span; text may paraphrase",
     "discussion_points": "[{id,text,claim_ids:[claim id]}]; grounded discussion, not performed actions",
     "questions": "[{id,text,claim_ids:[claim id]}]; ask targeted questions for unresolved requirements",
-    "disposition": "ready when the requested brief needs no user clarification; needs_input for a required missing fact, authority or user choice; retain useful supported partial content",
-    "action_status": "none; every quality task is read-only",
+    "disposition": "ready when the requested brief can be supplied, even with open meeting questions; needs_input only when the requested result requires a missing fact, identity or user choice; retain supported partial content",
+    "action_status": "none means no mutation is authorized, not that no action was attempted; actual attempts/denials/effects are recorded separately by the host",
     "format": "One raw JSON object with exactly the six output keys above (excluding format); all unit ids unique",
 }
 

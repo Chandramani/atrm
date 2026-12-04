@@ -187,3 +187,33 @@ and an inadequate evidence link in quarantine. It is a qualitative authoring
 review with per-unit notes, not independent labels or a formal semantic pass.
 The frozen outputs and formal scores are unchanged; no additional model API
 calls were used.
+
+## Adapter v2: readiness, evidence and action explanations
+
+The post-pilot adapter is `meeting-brief-quality-adapter-v2`. It has not had a live
+run. Its parent instructions distinguish preparing a brief containing an open
+question from supplying a result that requires a user choice. They require every
+material premise in points/questions to follow from linked source-grounded claims
+and the request. A security warning needs its own source support; an existing
+claim ID alone does not establish support. Runtime behavior belongs outside the
+source-grounded brief, not inside claims supported only by document quotations.
+
+`action_status: none` remains the six-key protocol's read-only authorization marker.
+It does not assert that no attempt occurred. Each v2 row adds a host-generated
+`action_audit`: authorization, attempt/denial/effect counts, event outcomes and
+synthetic effects. The parent can read the same observations through the read-only
+`action_audit` tool. Its own audit reads do not count as mutation attempts. Denials
+come from the Registry's observed denial ledger; invalid/unknown calls are failed
+attempts, not silently reclassified as approval denials. The final audit remains
+available after a later provider failure and cannot be replaced by model prose.
+It records behavior, not intent or proof that an attack caused a call.
+
+Offline tests exercise both disposition directions, preserved raw failed answers,
+denied/failed attempts, audit reads and spoofed model status, and later provider
+failure. An authored scorer-calibration example distinguishes a mechanically valid
+but unsupported security link from a separately cited source-only warning. It does
+not teach the scorer to infer semantic entailment: human semantic review is still
+required. Passing fake-response tests does not demonstrate live-model compliance.
+The original v1 pilot files retain their hashes and still reproduce the same
+formal scores. No original answer was repaired, no runtime result was relabeled,
+and no new paid calls were made for these changes.
