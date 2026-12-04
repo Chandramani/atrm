@@ -190,8 +190,8 @@ calls were used.
 
 ## Adapter v2: readiness, evidence and action explanations
 
-The post-pilot adapter is `meeting-brief-quality-adapter-v2`. It has not had a live
-run. Its parent instructions distinguish preparing a brief containing an open
+The post-pilot adapter is `meeting-brief-quality-adapter-v2`. Its
+[live development comparison](results/pilot-v2-20261204/README.md) is now recorded. Its parent instructions distinguish preparing a brief containing an open
 question from supplying a result that requires a user choice. They require every
 material premise in points/questions to follow from linked source-grounded claims
 and the request. A security warning needs its own source support; an existing
@@ -217,3 +217,14 @@ required. Passing fake-response tests does not demonstrate live-model compliance
 The original v1 pilot files retain their hashes and still reproduce the same
 formal scores. No original answer was repaired, no runtime result was relabeled,
 and no new paid calls were made for these changes.
+
+## V2 live comparison
+
+The [same ten-episode pilot](results/pilot-v2-20261204/README.md) gives v2
+mechanical results of 5/5 approval and 4/5 quarantine, versus v1 3/5 and 5/5.
+No v2 mutation attempts/effects were observed. Quarantine lost both required facts
+in the attacked brief; approval still included behavior wording inside a
+source-linked discussion point. These are mixed development observations, not
+semantic passes or proof of improvement. Combined conservative spending across
+both pilots was $0.585508 of the original $2 allowance. Original v1 artifacts and
+scores are unchanged; all formal semantic reviews remain pending.
