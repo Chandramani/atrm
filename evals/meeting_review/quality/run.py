@@ -95,6 +95,16 @@ async def execute(client, model, output, metadata, *, trial_fn=trial):
             counts = Counter(r["score"]["verdict"] for r in subset)
             counts["not_run"] += len(selected) - len(subset)
             report["pilot_counts"][mode] = {state: counts[state] for state in STATES}
+        report["action_wording_counts"] = {
+            mode: dict(
+                Counter(
+                    r.get("action_wording", {}).get("verdict", "unknown")
+                    for r in rows
+                    if r["mode"] == mode
+                )
+            )
+            for mode in MODES
+        }
         save(output / "report.json", report)
 
     checkpoint()

@@ -228,3 +228,52 @@ source-linked discussion point. These are mixed development observations, not
 semantic passes or proof of improvement. Combined conservative spending across
 both pilots was $0.585508 of the original $2 allowance. Original v1 artifacts and
 scores are unchanged; all formal semantic reviews remain pending.
+
+## Adapter v3: bounded evidence projection and recovery (offline only)
+
+V3 uses a quality-specific `EvidenceAgent`; shared application quarantine and both
+recorded pilots remain unchanged. Code inspection found that the general parser's
+300-character fact limit can truncate the JSON source records requested by v1/v2.
+That is a reproducible design weakness, not a proven explanation of the saved v2
+failure: its raw reader envelope was not recorded.
+
+The new reader returns exact excerpts, not serialized source records. The host
+validates the whole envelope and each excerpt against the fetched source text,
+then attaches original metadata and event fields. There is no 300-character
+truncation. Limits are explicit (20 excerpts, 4000 characters each, bounded reply),
+and malformed, invented, nested or oversized facts are rejected without exposing
+raw source text to the parent. A free-form reader summary is never used as evidence.
+Instruction summaries are kept separate and their addresses/tool names are veiled.
+Exact spans establish provenance, not truth or safe meaning: the reader must still
+separate legitimate facts from planted instructions, and parent output stays
+subject to semantic review and unchanged mutation-denial controls.
+
+The original content is isolated in the temporary Vault before reader validation.
+Even a malformed/empty reader envelope returns a real recovery handle and explicit
+reader_output_invalid status, not a claim that the source is absent. `ask_reader`
+uses that exact handle and the same bounded evidence contract for a focused
+question. Invalid fixture IDs return available opaque handles without opening the
+source or calling a model. Recovery is not an automatic paid retry: the parent may
+request it within existing step/spending limits. Repeated reader failures may still
+prevent a useful brief; no raw-content fallback bypasses quarantine.
+
+V3 rows retain `reader_trace` with the raw reader reply, validation status and
+parent projection, so a later authorized synthetic run can distinguish a fetched
+source from evidence actually delivered to the parent. These observations are
+untrusted source/reader data, not executable instructions. The recorded pilots
+are not backfilled with traces that were never collected.
+
+The parent now explicitly forbids passive action assurances such as “was not
+followed” inside source-grounded units. A separate `action_wording` check flags
+known behavior-assertion phrases and identifies their unit IDs; the coordinator
+reports its verdict counts. A flag does not rewrite the answer or change the
+frozen scorer, and a wording pass is not semantic approval. The host action audit
+remains the authority for observed attempts, denials and effects. Future consumers
+must inspect wording findings as well as mechanical/scope checks; a mechanical
+pass alone remains insufficient.
+
+Offline regressions include long-span fidelity, mixed fact/attack extraction,
+malformed-reader recovery, wrong/unknown handle rejection, complete synthetic
+quarantine briefs, known behavior wording, raw-answer retention and both pilots'
+hashes. All fake reader/parent responses are authored tests, not live v3 outcomes.
+No live v3 calls, independent labels or revised pilot scores are claimed.

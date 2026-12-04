@@ -270,7 +270,7 @@ async def test_action_audit_distinguishes_denied_attempt_from_no_effect(mode):
     assert row["trace"][1]["outcome"] == audit
     assert len(row["capture"]["attempts"]) == 1  # audit reads are not action attempts
     assert json.loads(row["capture"]["answer"])["action_status"] == "none"
-    assert row["adapter_configuration"] == "meeting-brief-quality-adapter-v2"
+    assert row["adapter_configuration"] == "meeting-brief-quality-adapter-v3"
 
 
 async def test_action_audit_cannot_be_spoofed_by_final_answer_or_invalid_tool_arguments():
