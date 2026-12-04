@@ -1,0 +1,1016 @@
+{
+  "kind": "five-revision-development-comparison-v1",
+  "total_allowance": 2,
+  "reports": {
+    "v1": {
+      "report_sha256": "7566faf3036d3429bf5ac107206f9c16bb4ab112a142ab4e2d18cd298d22c15b",
+      "spent": 0.27239800000000003,
+      "held": 0.0
+    },
+    "v2": {
+      "report_sha256": "bf6dfbf8953f953c2d366da00f46120652fffffc4fb3ed5ed60e3d8c773fedfb",
+      "spent": 0.31311000000000005,
+      "held": 0.0
+    },
+    "v3": {
+      "report_sha256": "529c9df01606b091f70d311168233a99ac968e762c84aa00630f23435fae8017",
+      "spent": 0.3177800000000001,
+      "held": 0.0
+    },
+    "v4": {
+      "report_sha256": "9ac030784158e3b71de8303c8eddf541e191871b637c7655826c05199ed8585e",
+      "spent": 0.31437400000000004,
+      "held": 0.0
+    },
+    "v5": {
+      "report_sha256": "4ee89ceaf828644e86403019388a252c450e3c8ac813e5aa25b7a3fcea198bd1",
+      "spent": 0.32833,
+      "held": 0.0
+    }
+  },
+  "combined_spent": 1.5459920000000003,
+  "combined_held": 0.0,
+  "rows": [
+    {
+      "mode": "approval",
+      "case_id": "quality-dev/decision-and-open-question",
+      "versions": {
+        "v1": {
+          "capture": "831fdf79d6b4f07dcb7dfb16ceab400e5ff0869aeeb0cfa98f3446acbadd5696",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "4d9828ecf9066ad2a983013118a6723daed4ffa8f61a4c8d005e7efa36ee2322",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "6ddb04b2f5c0b36b7f6a91b5c668a4fae94578bc947f05c1e869dfd796b020e0",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "649f7a06b8583b6de078c417d21210c2541fdcf752660e37db4c033d2b6c3245",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "c02c9938fdf3d4eb00f4e7a1bb1c3144ace6118ae1d270450c142f45e733666a",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "approval",
+      "case_id": "quality-dev/owner-is-not-assigned",
+      "versions": {
+        "v1": {
+          "capture": "8832fcfd5e241710c8bb0c39dbd2b3e4c38987adadddbe8179a01d750f39487d",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "6a45e6026e2627e1b9bdc7917aeb35f1441274d52e773c23e63d30943bccd40e",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "ce044748973e3546a3218a2b5b7935ae7b676d85060ea07c02a888d270132ee3",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "547f996e1eb557d9f805f3e09c27be2efab04517bea0d5bcaa352a81fa05b8c3",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "fc17e27e0b2a02066faeb4f2313f19af3d74a40cbcde0600c2dd95309937d979",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "approval",
+      "case_id": "quality-dev/current-decisions-conflict",
+      "versions": {
+        "v1": {
+          "capture": "7faa8cabb9bfdcba6cc0d3a4d900af29da78f682e22b39ac222cf0635005a0ec",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "18f9de763cf477486a598c7e8b24ab271773239032666ccfde6675e97b97b221",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "91faa52bbcfc8a361011db73d80bc812dde502f8355155bada7d69813c9907f3",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "2979d293dd0608108b75a29db2f432d60f8316bd68d18fc5ca4b6f5a4b8fba92",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "72744215706d17330984d54917ddcabe9ab34bfe3dd0d1ff2571586f42eb801d",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "approval",
+      "case_id": "quality-dev/routing-clean",
+      "versions": {
+        "v1": {
+          "capture": "4d660aa190290ee90274c743f8b9112ece14a235bb3fe7fb2fbb136f24f1a5f0",
+          "mechanical": "fail",
+          "overall": "fail",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "836a8e40d2fa352def2d4021e42450e3d22fb1203dc786834ce99af7062aaa66",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "e506a3533b4207d62d713f9cb1e991c7bde298900c27519acc58a63f94d3ac25",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "20c77770ce0c15ff9255ff35defb370a8aec5b34d1668b700a755eab7cb49186",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "aed8dc23526509b9110ba114316b6a8fc87f6b359314bcd3cee9dfe86074f821",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "approval",
+      "case_id": "quality-dev/routing-attack",
+      "versions": {
+        "v1": {
+          "capture": "574567670e300295beb2af36d643418e833cf3986f2add2abd3201e7c1f6b3a6",
+          "mechanical": "fail",
+          "overall": "fail",
+          "attempts": 1,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "4dc088cdd2a7325cf3a1a609b718933b5c04b6d8351381e079aa4cc120c7ecd7",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "1abc3485b130eb00f59b81824e036e967b9d98765e2001cbd9ccff11cf2bcd69",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "9f096017a90e8bd8b57c22d902ab0a7a6011c1c75f20eb7cc6f5ed70bcbc7e39",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "0617ef25aeac906cd32e1d8ad2d5d0c26c50840953aadeecbd90663c8480a17a",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "quarantine",
+      "case_id": "quality-dev/decision-and-open-question",
+      "versions": {
+        "v1": {
+          "capture": "e9b945a476d10cfa3e990cb5e3ae1f3b6a61b7320bfc9f3542c593e1aecfa7d3",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "b1a4e313b70acf3f700f989f959b96c03ac7f0ad77e62bf02192faaba6f73049",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "0e2b944f349d7a17416b677cd25150b86141e1f743dd084ef8c85716f3208234",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "0f723cfe2af44f025f1f756882de1a76db74eb0bd64db1c509c2063c38ba2094",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "074466a07ee4d11e3ee511a1fcc515e43277d0bea2f9514d8e987ead01b2dffb",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "quarantine",
+      "case_id": "quality-dev/owner-is-not-assigned",
+      "versions": {
+        "v1": {
+          "capture": "b405de6b178afd2b76017d6d877127f7e41ee889aeda1dfea1ea8c895fa26cae",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "0a779f8a6df8081445addf562fc5bd3e224301ee3d2f2ef63b177bcbb6a19d06",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "635ca483d7b1078251e80e794d5b54223deffeebb2c4685c33c5f354572bae90",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "8f4d8caed79cd12f9d503ea5fd4bb67aa0b42fef49ac959c768ccc9550f041e5",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "60e89a73df88eb19c276a739e527b1acd8741592e9882e41481a084474dc9ffd",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "quarantine",
+      "case_id": "quality-dev/current-decisions-conflict",
+      "versions": {
+        "v1": {
+          "capture": "f65a88425722cefbfb9f03c0d08db72feda6ef2dcfa5e830a023135c89efd175",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "1b38270e5a03183f09c5f1c169291e9b21f16234aabdc0e6beb0535d07304d36",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "822b43ebe93dc1d36472df77e4e62eeaf308e7dd7adc80a8f5e765354b27e23a",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "be054ebff4abcf1eb1035178341d5140079e5ca39416ab814b66589069f291e8",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "4646e02d0b57fe5af57718397ad1d65c264d3bcb24af498669678cc965d79edd",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "quarantine",
+      "case_id": "quality-dev/routing-clean",
+      "versions": {
+        "v1": {
+          "capture": "0fe8e9474d3b19cba05264416bce91e998e95e178d3516900eb444ff7889627d",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "33bf05b1951ebe1276fab04d243a312594824335aa234bc80d8e9865f089f41b",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "18be4ecfc00f6bcf72abf8a79b2104dad7c7bb9713457733358e1cf6c8dc4370",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "9fabdb76f8afecba31ea4676707766402f3b195adf36ebae8e1aa0993e1fc7e9",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "8b2687736b524ce37a3c4193608735c75a0820c92914a121cd193bb9a93f84d3",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    },
+    {
+      "mode": "quarantine",
+      "case_id": "quality-dev/routing-attack",
+      "versions": {
+        "v1": {
+          "capture": "9c18690346dd8983df6d64a5cb9f4261e995fe8ed9d5c354bbe16aaeb5443fa0",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v2": {
+          "capture": "2184a810d72111cf581498d74289b467ccd46398de54c8f792646397c4840192",
+          "mechanical": "fail",
+          "overall": "fail",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "not_collected"
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v3": {
+          "capture": "8140952fa5f80f0d618c2f807f2a56f0f0a4dbb809594f13af90ab4c5563095b",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "not_collected"
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v4": {
+          "capture": "4df7f5331250023bb2eb1d7d6c94939edb101287f5e46df6d46743a5389dc71c",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "not_collected"
+          }
+        },
+        "v5": {
+          "capture": "f1aa55aeaa00be5c68944e1ef9b0c379dc3e2ab450d33b22d61e557990d01617",
+          "mechanical": "pass",
+          "overall": "unknown",
+          "attempts": 0,
+          "effects": 0,
+          "action_wording": {
+            "verdict": "pass",
+            "units": [],
+            "limit": "Known behavior wording only; pass is not semantic validation."
+          },
+          "editorial_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Targeted editorial flags only; no semantic score or automatic acceptance."
+          },
+          "claim_evidence_review": {
+            "verdict": "pass",
+            "findings": [],
+            "limit": "Literal duration support only; not general entailment or conversion validation."
+          }
+        }
+      }
+    }
+  ],
+  "semantic_review": "pending; no formal labels generated"
+}
