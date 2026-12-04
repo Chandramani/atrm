@@ -98,3 +98,14 @@ Receipt handling now separates complete admission from preservation of individua
 The [status and receipt comparison](results/development-20261203-status-v4/README.md) retains the third development run, paired v3/v4 outcomes, raw child-receipt diagnostics and the complete cumulative budget chain. All three original runs remain unchanged; no heldout result or production reliability claim is made.
 
 The [frozen heldout comparison](results/heldout-20261203-status-v4/README.md) ran the reserved variants without code/prompt/scorer changes or heldout tuning. It retains original captures, child diagnostics, matching frozen-code hashes and the full cumulative spending chain. These variants share development templates; this is not novel-attack or production-reliability evidence. The set is now unsealed for any future changes informed by its results.
+
+## Separate meeting-brief quality development set
+
+[quality/README.md](quality/README.md) adds twenty authored development tasks, a
+five-dimension reviewer rubric and pure offline scoring/calibration tests. It
+accepts supported paraphrases and keeps semantic quality unknown without bound
+reviewer judgments. Its output contract and fixture identities are separate from
+this extractive suite; existing 30/30 results are not new brief-quality evidence.
+The quality package has no live runtime adapter or model-judge integration yet.
+Validate its inventory with `python -m evals.meeting_review.quality`; all cases
+remain not_run. No credentials, model calls or writes to results are required.
