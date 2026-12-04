@@ -6,8 +6,10 @@ protocol asks whether a brief preserves meaning, covers what matters and gives
 the user useful discussion points. It permits supported paraphrases.
 
 **Status:** twenty authored development tasks, a versioned rubric and offline
-scorer calibration tests. No live quality result is included yet, no model
-judge is implemented, and no brief-quality result is claimed. The tasks and
+scorer calibration tests, plus a [ten-episode live development pilot](results/pilot-20261204/README.md).
+Mechanical checks passed in 3/5 approval and 5/5 quarantine episodes. All semantic
+ratings remain pending; no overall brief-quality pass is claimed and no model judge
+is implemented. The tasks and
 rubric still need independent review. Existing operational cases, live-run
 records, runtime adapters and application defaults remain unchanged.
 

@@ -119,6 +119,7 @@ synthetic development cases for the same meeting review assistant. Offline check
 separate valid citations and operational scope from semantic support, useful
 coverage, focused clarification and readable discussion points. Reviewer judgments
 are required for a semantic quality score; scorer-test labels are not agent results.
-No live quality study or new reserved set is claimed.
+A [ten-episode live development pilot](evals/meeting_review/quality/results/pilot-20261204/README.md)
+is recorded; semantic review remains pending. No new reserved set is claimed.
 
 MIT licensed.
