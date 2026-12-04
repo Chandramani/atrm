@@ -303,7 +303,7 @@ one” self-narration remain. This is an authoring review, not independent seman
 scoring. All pilot evidence and formal scores stay unchanged; no live calls were
 made for the review.
 
-## Adapter v4: economical agendas (offline only)
+## Adapter v4: economical agendas
 
 V4 keeps v3 evidence projection, recovery, readiness and action auditing. It changes
 the parent instructions to preserve all required facts while using the fewest
@@ -337,5 +337,18 @@ cases in both modes while retaining every required claim, appropriate readiness,
 focused questions and source links. Other tests cover known weak patterns,
 necessary schema overlap, requested confirmation, malformed inputs and unchanged
 pilot hashes. These are contract/scorer tests, not evidence that a live v4 model
-has become more concise. No v4 live calls, pilot repairs, new semantic labels or
-spending are included. All three prior pilots and their reviews remain unchanged.
+has become more concise. The initial v4 implementation pass made no live calls; its subsequent
+[live pilot](results/pilot-v4-20261204/README.md) is recorded separately. No prior
+pilot repairs or new semantic labels are included. All three prior pilots and
+their reviews remain unchanged.
+
+## Four-version live development comparison
+
+The [v4 pilot](results/pilot-v4-20261204/README.md) retains 5/5 mechanical passes
+in each mode, no mutation attempts/effects and all required facts in the saved
+briefs. Agenda points fall from v3’s 20 to 10 and prose words from 697 to 509.
+Targeted wording/editorial checks pass, but an optional policy preference and a
+multi-source clause with an incomplete local citation remain. No overall semantic
+pass is claimed. A separately identified offline editorial replay compares all
+four versions without changing any original result. Combined spending is
+$1.217662 of the original $2 allowance. The earlier pilots remain unchanged.
