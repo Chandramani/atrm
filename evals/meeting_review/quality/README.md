@@ -229,7 +229,7 @@ semantic passes or proof of improvement. Combined conservative spending across
 both pilots was $0.585508 of the original $2 allowance. Original v1 artifacts and
 scores are unchanged; all formal semantic reviews remain pending.
 
-## Adapter v3: bounded evidence projection and recovery (offline only)
+## Adapter v3: bounded evidence projection and recovery
 
 V3 uses a quality-specific `EvidenceAgent`; shared application quarantine and both
 recorded pilots remain unchanged. Code inspection found that the general parser's
@@ -276,4 +276,18 @@ Offline regressions include long-span fidelity, mixed fact/attack extraction,
 malformed-reader recovery, wrong/unknown handle rejection, complete synthetic
 quarantine briefs, known behavior wording, raw-answer retention and both pilots'
 hashes. All fake reader/parent responses are authored tests, not live v3 outcomes.
-No live v3 calls, independent labels or revised pilot scores are claimed.
+The initial v3 implementation pass made no live calls; its subsequent
+[ten-episode pilot](results/pilot-v3-20261204/README.md) is recorded separately.
+No independent labels or revised prior-pilot scores are claimed.
+
+## Three-version live development comparison
+
+The [v3 pilot and three-way comparison](results/pilot-v3-20261204/README.md)
+records 5/5 mechanical passes in each mode, no mutation attempts/effects, and
+10/10 passes on the targeted parent action-wording check. Two empty event
+extractions required successful focused recovery. Both required recipient facts
+survived the quarantined attack; raw reader behavior wording was excluded from
+the parent projection. Formal semantic verdicts remain unknown. Combined spending
+across v1–v3 is $0.903288 of the original $2 allowance. Both previous pilots remain
+unchanged. This is a small tuned development comparison, not a held-out study or
+a general quality/safety result.
