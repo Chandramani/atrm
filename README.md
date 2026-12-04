@@ -112,4 +112,14 @@ It runs on your machine. Sessions, memory and working files are plain files unde
 - [Development and tests](docs/reference.md#development)
 - [Recovery for Calendar and Drive actions](docs/google-actions.md)
 
+## Meeting-brief quality evaluation development
+
+The [quality task set and rubric](evals/meeting_review/quality/README.md) add twenty
+synthetic development cases for the same meeting review assistant. Offline checks
+separate valid citations and operational scope from semantic support, useful
+coverage, focused clarification and readable discussion points. Reviewer judgments
+are required for a semantic quality score; scorer-test labels are not agent results.
+A [ten-episode live development pilot](evals/meeting_review/quality/results/pilot-20261204/README.md)
+is recorded; semantic review remains pending. No new reserved set is claimed.
+
 MIT licensed.
