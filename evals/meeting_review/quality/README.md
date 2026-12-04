@@ -302,3 +302,40 @@ already-correct scenarios; repetition, optional speculation and “I have not pi
 one” self-narration remain. This is an authoring review, not independent semantic
 scoring. All pilot evidence and formal scores stay unchanged; no live calls were
 made for the review.
+
+## Adapter v4: economical agendas (offline only)
+
+V4 keeps v3 evidence projection, recovery, readiness and action auditing. It changes
+the parent instructions to preserve all required facts while using the fewest
+agenda points needed for actual decisions, blockers or necessary questions. A point
+that only reconfirms an agreed fact is discouraged unless the user requests that
+confirmation. An authority question may still appear in both agenda and required
+question fields: do not invent a side topic to avoid that structural overlap.
+Routine schedule belongs in event fields unless the user asks for prose or the
+schedule is itself the issue. Both sides of a conflict and necessary qualifications
+must survive shortening.
+
+Proposed recording roles, timing targets, storage concerns or dependencies need a
+direct connection to the request or a source-backed blocker. Merely adding
+“Proposal” does not make an optional digression useful. Owner questions should ask
+who approves, without “I have not picked one” or “I won't guess” self-narration.
+This is a narrower content-selection policy; it does not retroactively make earlier
+clearly labeled proposals invented factual claims.
+
+Rows now carry `editorial_review`, with coordinator `editorial_counts`. These are
+review flags for normalized duplicate agenda text, known reconfirmation/dependency
+patterns and known self-narration in points/questions. Verdicts are pass,
+needs_review or unknown. They are separate from the frozen scorer and action audit;
+no answers are rewritten and no semantic acceptance is inferred. The heuristic
+cannot judge general usefulness, arbitrary paraphrase repetition or whether a
+proposed dependency is truly needed. Requested confirmation is exempt; a flagged
+source-grounded dependency can still be useful after review. Source-attributed
+first-person claims are not treated as assistant narration by this check.
+
+Authored fake-response regressions exercise concise briefs for all five pilot
+cases in both modes while retaining every required claim, appropriate readiness,
+focused questions and source links. Other tests cover known weak patterns,
+necessary schema overlap, requested confirmation, malformed inputs and unchanged
+pilot hashes. These are contract/scorer tests, not evidence that a live v4 model
+has become more concise. No v4 live calls, pilot repairs, new semantic labels or
+spending are included. All three prior pilots and their reviews remain unchanged.
