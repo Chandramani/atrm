@@ -352,3 +352,40 @@ multi-source clause with an incomplete local citation remain. No overall semanti
 pass is claimed. A separately identified offline editorial replay compares all
 four versions without changing any original result. Combined spending is
 $1.217662 of the original $2 allowance. The earlier pilots remain unchanged.
+
+## Adapter v5: proposal scope and claim-local evidence (offline only)
+
+V5 asks the authority question without introducing a preference for standing
+roles over case-by-case approval. A policy-design proposal belongs only when the
+request asks for that choice or the evidence makes it the meeting's blocker. This
+does not ban choosing the missing approver or explicitly requested policy discussion.
+`editorial_review` now flags the observed rather-than/instead-of-case-by-case
+pattern when that choice is absent from the request and successfully read source
+text. This is a narrow review aid: textual presence does not establish relevance,
+truth, authority or permission, and arbitrary policy preferences may evade it.
+
+Every factual clause must have support in its own claim's citations. Keep each
+source's recorded position in a separately cited claim, with cross-source conflict
+synthesis in a point linked to both; alternatively include both source spans in
+the composite claim. Citations elsewhere in the answer do not silently support an
+extra period or conclusion in this claim. Shortening must not fuse away evidence.
+
+V5 adds a separate `claim_evidence_review` row diagnostic and coordinator counts.
+It flags literal duration values (days/weeks/months/hours) absent from the claim's
+own quoted spans. It catches the saved v4 conflict claim's missing local 14-day
+support even though another claim correctly cites it. It does not check general
+entailment, source attribution, arbitrary numbers, negation, or unit conversion;
+for example, two weeks versus fourteen days still needs review. Actual source-span
+validity and observed reads remain the existing scorer's job. Findings request
+review, not a semantic fail or automatic acceptance. No raw answer is repaired.
+
+Offline regressions use the exact saved v4 proposal and composite-claim failures,
+then authored alternatives: ask only who authorizes; separate each cited position
+and link the conflict point to both; or cite both spans in the composite claim.
+They preserve facts, appropriate readiness and targeted clarification while
+leaving semantic verdicts unknown. Other tests cover requested/source-identified
+policy discussion, malformed evidence, duration normalization, literal-check limits,
+all four original pilot hashes and all forty original scores.
+No v5 live calls, revised pilot results, new reviewer labels or spending are
+included. Independent review and live compliance are not established by fake
+responses or targeted lexical checks.

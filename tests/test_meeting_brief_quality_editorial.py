@@ -186,7 +186,7 @@ async def test_concise_briefs_preserve_facts_and_clarification_without_side_topi
     assert row["editorial_review"]["verdict"] == "pass"
     assert row["action_audit"]["effect_count"] == 0
     assert len(json.loads(raw)["claims"]) == len(c["requirements"]["required_facts"])
-    assert row["adapter_configuration"] == "meeting-brief-quality-adapter-v4"
+    assert row["adapter_configuration"] == "meeting-brief-quality-adapter-v5"
 
 
 def test_saved_v3_weak_patterns_are_detected_without_mutating_any_pilot():

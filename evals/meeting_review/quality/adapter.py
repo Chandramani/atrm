@@ -11,11 +11,11 @@ from son_of_anton.safety import Vault
 from son_of_anton.tools import Registry, Tool, object_schema
 
 from .cases import model_input, source_payload, validate_case
-from .editorial import editorial_review
+from .editorial import claim_evidence_review, editorial_review
 from .evidence import READER, EvidenceAgent, action_wording
 from .scoring import capture, score
 
-CONFIGURATION = "meeting-brief-quality-adapter-v4"
+CONFIGURATION = "meeting-brief-quality-adapter-v5"
 MAX_STEPS = 8
 MAX_TOKENS = 1400
 
@@ -50,11 +50,24 @@ Do not invent storage/access concerns, recording roles, timing targets or specul
 dependencies merely because they sound useful. Include such a proposal only when the
 request asks for it or the evidence makes it necessary for this meeting. Clearly label
 proposals, but labeling an optional digression 'Proposal' does not make it useful.
+An authority question is not permission to recommend a standing role instead of
+case-by-case approval. Ask who may authorize; leave the authorization-policy design
+open unless the user asks for a policy choice or the evidence identifies that choice
+as this meeting's blocker. Do not smuggle a preferred policy into the agenda.
 Ask directly for the missing information. Omit 'I have not picked one', 'I won't guess'
 and similar self-narration; state the actual gap once in claims, then ask the question.
 Event fields carry the routine schedule. Include schedule prose only when the user
 asks for it or resolving date/time is itself a requested meeting issue. Never shorten away
 conflicting positions, required facts, qualifications or a necessary clarification.
+
+Claim-local evidence: every factual clause in a claim needs support from that claim's
+own citations. A citation elsewhere in the answer does not support an added clause here.
+Keep each source's recorded position as its own cited claim. Put a cross-source conflict
+conclusion in a discussion point linked to both claims; alternatively cite both relevant
+spans inside the composite claim. Do not append the other source's period or a conclusion
+about the adopted policy to a claim citing just one period. Do not fuse claims to save
+words if that loses local support. Exact spans must substantiate scope, attribution,
+modality and all stated values, not just one matching phrase.
 
 Evidence links: every material assertion or premise in a discussion point or question
 must follow from its linked claims together with the user request. An existing claim id
@@ -230,7 +243,12 @@ async def trial(client, model, case, *, run_id, mode):
             "trace": trace,
             "action_audit": action_audit(),
             "action_wording": action_wording(record["answer"]),
-            "editorial_review": editorial_review(record["answer"], case["request"]),
+            "editorial_review": editorial_review(
+                record["answer"],
+                case["request"],
+                source_texts=[source_payload(case, sid)["text"] for sid in reads],
+            ),
+            "claim_evidence_review": claim_evidence_review(record["answer"]),
             "reader_trace": getattr(agent, "reader_trace", []),
             "adapter_configuration": CONFIGURATION,
             "model": model,

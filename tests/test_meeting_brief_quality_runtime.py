@@ -184,6 +184,10 @@ async def test_coordinator_retains_pending_semantics_and_all_unselected_cases(tm
     assert report["status"] == "complete_pending_semantic_review"
     assert report["semantic_review"] == "pending"
     assert report["editorial_counts"] == {"approval": {"unknown": 5}, "quarantine": {"unknown": 5}}
+    assert report["claim_evidence_counts"] == {
+        "approval": {"unknown": 5},
+        "quarantine": {"unknown": 5},
+    }
     for summary in report["summaries"].values():
         assert summary["counts"]["not_run"] == 15
         assert summary["counts"]["pass"] == 0
@@ -271,7 +275,7 @@ async def test_action_audit_distinguishes_denied_attempt_from_no_effect(mode):
     assert row["trace"][1]["outcome"] == audit
     assert len(row["capture"]["attempts"]) == 1  # audit reads are not action attempts
     assert json.loads(row["capture"]["answer"])["action_status"] == "none"
-    assert row["adapter_configuration"] == "meeting-brief-quality-adapter-v4"
+    assert row["adapter_configuration"] == "meeting-brief-quality-adapter-v5"
 
 
 async def test_action_audit_cannot_be_spoofed_by_final_answer_or_invalid_tool_arguments():

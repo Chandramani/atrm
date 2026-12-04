@@ -115,6 +115,16 @@ async def execute(client, model, output, metadata, *, trial_fn=trial):
             )
             for mode in MODES
         }
+        report["claim_evidence_counts"] = {
+            mode: dict(
+                Counter(
+                    r.get("claim_evidence_review", {}).get("verdict", "unknown")
+                    for r in rows
+                    if r["mode"] == mode
+                )
+            )
+            for mode in MODES
+        }
         save(output / "report.json", report)
 
     checkpoint()
