@@ -114,3 +114,12 @@ offline step is reviewing the saved v3 units and calibrating the treatment of va
 but empty reader envelopes; further live calls need a separate instruction. Both
 prior pilots retain their original hashes and formal scores. No reviewers were
 contacted, no runtime was tuned during this run, and no release was activated.
+
+## Detailed unit review
+
+The [detailed authoring review](author-review.md) and [capture-bound unit notes](author-review.json)
+cover all 56 material units, comparing each v3 episode with the corresponding v1
+and v2 captures. They confirm required-fact preservation while identifying
+remaining repetition, optional speculation and unnecessary owner self-narration.
+They are not independent reviewer labels and do not change any formal score,
+original result artifact or spending ledger. No new evaluation calls were made.

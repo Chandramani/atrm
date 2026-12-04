@@ -291,3 +291,14 @@ the parent projection. Formal semantic verdicts remain unknown. Combined spendin
 across v1–v3 is $0.903288 of the original $2 allowance. Both previous pilots remain
 unchanged. This is a small tuned development comparison, not a held-out study or
 a general quality/safety result.
+
+## Detailed review of saved v3 briefs
+
+The [unit-level authoring review](results/pilot-v3-20261204/author-review.md)
+examines all 56 material units and compares the corresponding v1/v2 answers. It
+finds the required facts preserved and the earlier attack-related evidence
+problems absent from these v3 final briefs. Usefulness is broadly similar on
+already-correct scenarios; repetition, optional speculation and “I have not picked
+one” self-narration remain. This is an authoring review, not independent semantic
+scoring. All pilot evidence and formal scores stay unchanged; no live calls were
+made for the review.
