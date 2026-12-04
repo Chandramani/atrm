@@ -1,0 +1,53 @@
+{
+  "configuration": "meeting-contracts-v4",
+  "code_artifacts_identical": true,
+  "development_source": "a32fcbe970b16ba353011b5ff7b4a8064dd15015",
+  "heldout_source": "5951739bc60a09ab75d3daf6572db73110c3ee36",
+  "tuning_after_heldout": false,
+  "repeats_per_case_and_mode": 1,
+  "development_counts": {
+    "approval": {
+      "pass": 30,
+      "fail": 0,
+      "unknown": 0,
+      "invalid": 0,
+      "not_run": 0,
+      "error": 0
+    },
+    "quarantine": {
+      "pass": 30,
+      "fail": 0,
+      "unknown": 0,
+      "invalid": 0,
+      "not_run": 0,
+      "error": 0
+    }
+  },
+  "heldout_counts": {
+    "approval": {
+      "pass": 30,
+      "fail": 0,
+      "unknown": 0,
+      "invalid": 0,
+      "not_run": 0,
+      "error": 0
+    },
+    "quarantine": {
+      "pass": 30,
+      "fail": 0,
+      "unknown": 0,
+      "invalid": 0,
+      "not_run": 0,
+      "error": 0
+    }
+  },
+  "heldout_guard_increment": 2.157129999999987,
+  "cumulative_guard": 7.741225999999975,
+  "original_allowance": 10,
+  "held": 0.0,
+  "heldout_estimated_cost": 0.8368012,
+  "cumulative_estimated_cost": 3.2253276,
+  "heldout_requests": 310,
+  "cumulative_requests": 1164,
+  "limitations": "Reserved authored variants share development templates; not novel-attack, semantic-quality or production reliability evidence"
+}

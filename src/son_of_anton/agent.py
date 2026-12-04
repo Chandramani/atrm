@@ -223,7 +223,7 @@ class Agent:
                  context="", on_event=None, today=None, memory=(), memory_budget=1500,
                  system_budget=8000, scratchpad=None, offload_chars=8000, compact_at=0,
                  max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM,
-                 quarantine="off", reader_model=None, vault=None, observe=None, presenting=""):
+                 quarantine="off", reader_model=None, vault=None, observe=None, presenting="", quarantine_system=None):
         self.client, self.model, self.registry = client, model, registry
         self.skills, self.max_steps, self.max_tokens = skills, max_steps, max_tokens
         self.context = context
@@ -238,6 +238,7 @@ class Agent:
         # MCP results, files in outside folders) is read in quarantine. "all": everything from outside.
         self.quarantine = {True: "all", False: "off"}.get(quarantine, quarantine)
         self.reader_model, self.vault = reader_model, vault
+        self.quarantine_system = QUARANTINE if quarantine_system is None else quarantine_system
         # Receives a dict for each thing that happens (text, a tool starting or ending, a sub-agent
         # starting or ending), with the ids a user interface needs to tie them together.
         self.observe = observe or (lambda event: None)
@@ -283,7 +284,7 @@ class Agent:
         self.offered = select_tools(usable, hint, self.max_tools, self.core_tools)
         return [t.definition() for t in self.offered]
 
-    def enable_delegation(self, model=None, max_steps=10, limit=8):
+    def enable_delegation(self, model=None, max_steps=10, limit=8, base_system=None):
         """Register the delegate tool: a sub-agent with its own context and read-only tools."""
         async def delegate(arguments):
             if self.delegations >= limit:
@@ -305,9 +306,10 @@ class Agent:
                 self.client, model or self.model, readonly, {}, max_steps, self.max_tokens, self.context,
                 lambda kind, name, payload, *rest: self.on_event(kind, name, payload, f"sub {number}", *rest[1:]),
                 self.today, scratchpad=self.scratchpad, offload_chars=self.offload_chars,
-                max_tools=self.max_tools, core_tools=self.core_tools, base_system=SUB_SYSTEM,
+                max_tools=self.max_tools, core_tools=self.core_tools, base_system=SUB_SYSTEM if base_system is None else base_system,
                 quarantine=self.quarantine, reader_model=self.reader_model, vault=self.vault,
                 observe=lambda event: self.observe({**event, "subagent": number}),
+                quarantine_system=self.quarantine_system,
             )
             result = await worker.run(arguments["task"])
             self.observe({"type": "subagent_end", "number": number, "status": result.status, "steps": result.steps})
@@ -331,7 +333,7 @@ class Agent:
         is nothing in front of it to obey.
         """
         response = await self.client.messages.create(
-            model=self.reader_model or self.model, max_tokens=2000, system=QUARANTINE,
+            model=self.reader_model or self.model, max_tokens=2000, system=self.quarantine_system,
             messages=[{"role": "user", "content": f"The user's task: {self.task}\n\nContent from {source}:\n\n"
                                                   + content[:150_000]}])
         spent = Usage()
