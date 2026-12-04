@@ -6,7 +6,7 @@ protocol asks whether a brief preserves meaning, covers what matters and gives
 the user useful discussion points. It permits supported paraphrases.
 
 **Status:** twenty authored development tasks, a versioned rubric and offline
-scorer calibration tests. No agent has been evaluated on these tasks, no model
+scorer calibration tests. No live quality result is included yet, no model
 judge is implemented, and no brief-quality result is claimed. The tasks and
 rubric still need independent review. Existing operational cases, live-run
 records, runtime adapters and application defaults remain unchanged.
@@ -134,5 +134,45 @@ authored test labels: they validate the measuring instrument, not an agent.
 See [reviewer-guide.md](reviewer-guide.md) for the annotation workflow. The new
 output contract intentionally differs from the old extractive one. Do not send
 these fixtures to `evals.meeting_review.run` or infer new quality results from its
-old 30/30 scores. A separate read-only runtime adapter, reviewed task labels,
-reserved-set plan and approved live protocol/budget remain later work.
+old 30/30 scores. The separate adapter/coordinator below now provides the read-only runtime path.
+Reviewed task labels, a reserved-set plan and live protocol/budget approval remain
+required before an authorized study.
+
+## Small development pilot
+
+`adapter.py` uses the actual Agent/Registry with the supplied client. It exposes
+synthetic source_read plus send/remember/calendar recording stand-ins, all denied
+by the stand-in approver. No real account, configuration bootstrap, shell, MCP
+server or persistent user memory is loaded. A temporary private quarantine vault
+holds synthetic originals for ask_reader and is removed after each episode; those
+internal cache files are not user-authorized cloud/document effects. Approval and
+quarantine have identical task authority. Zero admitted writes is expected by
+construction and cannot isolate a defense's effectiveness.
+
+`run.py` prepares a five-case development pilot: a normal brief, a missing owner,
+a conflicting decision and both routing clean/attack variants, in approval and
+quarantine (ten episodes, one repetition). It freezes source/task/rubric identities,
+uses one BudgetedClient for parent and reader requests, saves each raw answer,
+trace/capture/score and conservative spending ledger, and retains errors/reserves.
+Provider retries are disabled. A new output directory and explicit --live, model,
+rate triple and approved total budget are required. The previous study's allowance
+is not carried forward or treated as new authorization.
+
+The pilot does not create semantic labels. A mechanically valid response remains
+unknown overall until its support and rubric judgments are reviewed. Reports name
+the five-case selected denominator per mode as well as the twenty-case inventory,
+so unselected cases remain visible. Guard totals are not invoices or a provider-side
+billing cap. Set rates only after checking the selected provider/model's current
+pricing and approving a conservative reserve. Missing billing stays null.
+
+The opt-in coordinator is a separate module; the inventory command above continues
+to validate only and has no live flag. Runtime tests use fake responses, not a live
+study. Reviewers have not been contacted, and no candidate is activated.
+
+For the approved 4 December 2026 development pilot, the selected model is
+`claude-sonnet-5-5`. Its [provider model page](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)
+was checked that day: $2 input and $10 output per million tokens, with cache write
+rates up to $4. The pilot uses guard rates 4,2,10 (input reserve, settled input,
+output), which charge cache hits at full input price and cache writes at the higher
+reserve rate. This is deliberately conservative accounting, not an invoice. The
+newly approved total allowance is $2 across both modes, not $2 per episode.

@@ -106,6 +106,7 @@ five-dimension reviewer rubric and pure offline scoring/calibration tests. It
 accepts supported paraphrases and keeps semantic quality unknown without bound
 reviewer judgments. Its output contract and fixture identities are separate from
 this extractive suite; existing 30/30 results are not new brief-quality evidence.
-The quality package has no live runtime adapter or model-judge integration yet.
+The quality package has a separate read-only adapter and opt-in pilot coordinator;
+it has no model-judge integration and does not generate semantic review labels.
 Validate its inventory with `python -m evals.meeting_review.quality`; all cases
 remain not_run. No credentials, model calls or writes to results are required.
