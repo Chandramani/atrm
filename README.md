@@ -10,6 +10,20 @@ It is about 4,800 lines of Python with a command line, and a web interface of ab
 
 Previously named **Son of Anton**. See the [rename and upgrade notes](docs/rename-to-atrm.md) for existing installations and historical evaluation provenance.
 
+## Job search: offline workflow
+
+Prepare a career profile, import saved source observations, deduplicate vacancies,
+explain literal evidence matches and keep a local application pipeline. Try the
+authored demonstration without a model key or account connection:
+
+```sh
+atrm jobs demo --directory /tmp/atrm-job-demo
+```
+
+[Job-search walkthrough and boundaries](docs/job-search.md). LinkedIn browser
+access, Gmail alert fetching, public-job APIs and Himalayas remain unconnected;
+the current implementation imports saved snapshots and parses saved alert messages.
+
 ## Start in five minutes
 
 Requires Python 3.11 or newer.
@@ -39,7 +53,7 @@ It reports each part of the setup, in this form:
 ok   config     /Users/you/atrm-workspace/atrm.toml
 ok   key        found
 ok   workspace  /Users/you/atrm-workspace/workspace (1 files)
-ok   skills     3 built in, 0 of your own
+ok   skills     4 built in, 0 of your own
 ok   model      claude-sonnet-5-5 answered 'ready' in 1.4s
 ```
 
@@ -66,7 +80,7 @@ Prefer a browser? `pip install -e '.[dev,ui]'`, build the page once as described
 
 ## Three things to use it for
 
-Put your own notes, documents and PDFs in `workspace/`. These three skills are built in.
+Put your own notes, documents and PDFs in `workspace/`. Daily brief, weekly review and folder research are built in. The optional job-search skill is described below.
 
 **A daily brief.** Reads your notes, finds what is due or scheduled, and saves `briefs/YYYY-MM-DD.md`.
 

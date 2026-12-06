@@ -74,7 +74,7 @@ async def test_a_task_streams_text_tool_calls_results_and_state(project, monkeyp
         info = (await client.get("/api/info", params={"thread": "thread-1"})).json()
         assert info["model"] == "m" and info["session"] == "ui-thread-1"
         assert {"name": "write_file", "asks": True, "outside": False, "sends": False} in info["tools"]
-        assert [s["name"] for s in info["skills"]] == ["daily-brief", "research-folder", "weekly-review"]
+        assert [s["name"] for s in info["skills"]] == ["daily-brief", "job-search", "research-folder", "weekly-review"]
         assert info["memory"] == [] and info["mcp"] == {"connected": [], "failed": {}}
 
 

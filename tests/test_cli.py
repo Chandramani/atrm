@@ -182,7 +182,7 @@ def test_doctor_reports_each_part_of_the_setup(project, monkeypatch, capsys):
         'auto_approve_tools = ["list_notes"]\n[mcp_servers.broken]\ncommand = "atrm-no-such-program-xyz"\n')
     assert atrm(monkeypatch, "doctor") == 1
     out = capsys.readouterr().out
-    assert "ok   key        found" in out and "ok   skills     3 built in, 0 of your own" in out
+    assert "ok   key        found" in out and "ok   skills     4 built in, 0 of your own" in out
     assert "ok   mcp notes  2 tools, 1 run without asking" in out
     assert "FAIL mcp broken not connected" in out and "add --live" in out
 

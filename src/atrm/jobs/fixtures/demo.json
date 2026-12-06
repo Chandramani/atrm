@@ -1,0 +1,199 @@
+{
+  "profile": {
+    "target_titles": [
+      "AI Engineer"
+    ],
+    "required": {
+      "countries": [
+        "India"
+      ],
+      "work_arrangements": [
+        "remote"
+      ],
+      "seniority": [
+        "senior"
+      ]
+    },
+    "evidence": [
+      {
+        "id": "career-search",
+        "text": "Built search systems and Python tooling.",
+        "terms": [
+          "search",
+          "Python"
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {
+      "version": 1,
+      "source": "linkedin-browser-demo",
+      "kind": "linkedin_browser",
+      "status": "ok",
+      "retrieved_at": "2026-12-06T10:00:00Z",
+      "evidence_type": "authored_fixture",
+      "jobs": [
+        {
+          "url": "https://www.linkedin.com/jobs/view/101/",
+          "title": "Senior AI Engineer",
+          "company": "Cedar Example Labs",
+          "description": "Build search systems and Python tooling.",
+          "countries": [
+            "Worldwide"
+          ],
+          "work_arrangement": "remote",
+          "seniority": "senior",
+          "closed": false,
+          "employer_url": "https://careers.cedar.example/jobs/ai-101"
+        },
+        {
+          "url": "https://www.linkedin.com/jobs/view/102/",
+          "title": "Senior AI Engineer",
+          "company": "Cedar Example Labs",
+          "description": "Build search systems and Python tooling.",
+          "countries": [
+            "India"
+          ],
+          "work_arrangement": "on_site",
+          "seniority": "senior",
+          "closed": false
+        },
+        {
+          "url": "https://www.linkedin.com/jobs/view/103/",
+          "title": "Senior AI Engineer",
+          "company": "Cedar Example Labs",
+          "description": null,
+          "countries": [
+            "Worldwide"
+          ],
+          "work_arrangement": "remote",
+          "seniority": "senior",
+          "closed": false
+        },
+        {
+          "url": "https://www.linkedin.com/jobs/view/104/",
+          "title": "Senior AI Engineer",
+          "company": "Cedar Example Labs",
+          "description": "Build search systems and Python tooling.",
+          "countries": [
+            "Worldwide"
+          ],
+          "work_arrangement": "remote",
+          "seniority": "senior",
+          "closed": false
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "source": "linkedin-alerts-demo",
+      "kind": "linkedin_alerts",
+      "status": "ok",
+      "retrieved_at": "2026-12-06T10:00:00Z",
+      "evidence_type": "authored_fixture",
+      "jobs": [],
+      "messages": [
+        {
+          "id": "mail-demo-1",
+          "subject": "Authored job alert",
+          "text": "New roles: https://www.linkedin.com/jobs/view/101/?tracking=alert and https://www.linkedin.com/jobs/view/105/",
+          "html": "<a href=\"https://www.linkedin.com/jobs/view/101/\">View role</a>"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "source": "public-provider-demo",
+      "kind": "public_jobs",
+      "status": "partial",
+      "retrieved_at": "2026-12-06T10:00:00Z",
+      "evidence_type": "authored_fixture",
+      "jobs": [
+        {
+          "url": "https://www.linkedin.com/jobs/view/101/",
+          "title": "Senior AI Engineer",
+          "company": "Cedar Example Labs",
+          "description": "Build search systems and Python tooling.",
+          "countries": [
+            "Worldwide"
+          ],
+          "work_arrangement": "remote",
+          "seniority": "senior",
+          "closed": false,
+          "employer_url": "https://careers.cedar.example/jobs/ai-101"
+        },
+        {
+          "url": "https://www.linkedin.com/jobs/view/104/",
+          "title": "Senior AI Engineer",
+          "company": "Cedar Example Labs",
+          "description": "Build search systems and Python tooling.",
+          "countries": [
+            "Worldwide"
+          ],
+          "work_arrangement": "on_site",
+          "seniority": "senior",
+          "closed": false
+        },
+        {
+          "url": "https://www.linkedin.com/jobs/view/106/",
+          "title": "Senior AI Engineer",
+          "company": "Cedar Example Labs",
+          "description": "Build search systems and Python tooling.",
+          "countries": [
+            "Germany"
+          ],
+          "work_arrangement": "remote",
+          "seniority": "senior",
+          "closed": false
+        }
+      ],
+      "filters_dropped": [
+        "location"
+      ],
+      "warnings": [
+        "Authored partial discovery: more pages were not imported."
+      ],
+      "pagination": {
+        "next_offset": 25,
+        "reason": "time_budget"
+      }
+    },
+    {
+      "version": 1,
+      "source": "himalayas-demo",
+      "kind": "himalayas",
+      "status": "ok",
+      "retrieved_at": "2026-12-06T10:00:00Z",
+      "evidence_type": "authored_fixture",
+      "jobs": [
+        {
+          "url": "https://himalayas.example/jobs/ai-107",
+          "title": "Senior AI Engineer",
+          "company": "Maple Example Systems",
+          "description": "Build search systems and Python tooling.",
+          "countries": [
+            "Worldwide"
+          ],
+          "work_arrangement": "remote",
+          "seniority": "senior",
+          "closed": false
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "source": "unavailable-provider-demo",
+      "kind": "public_jobs",
+      "status": "expired",
+      "retrieved_at": "2026-12-06T10:00:00Z",
+      "evidence_type": "authored_fixture",
+      "jobs": [],
+      "provider_meta": {
+        "provider/error": {
+          "code": "session_expired"
+        }
+      }
+    }
+  ]
+}

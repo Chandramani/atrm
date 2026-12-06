@@ -35,7 +35,7 @@ CONFIG_TEMPLATE = """\
 provider = "anthropic"             # or "openai" or "gemini", with that provider's key in .env and one of its models below
 model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
-skills_dir = "skills"              # your own skills; three are built in
+skills_dir = "skills"              # your own skills; four are built in
 max_steps = 20                     # model turns per task, 1 to 100
 max_tokens = 16000                 # longest single reply
 
@@ -154,6 +154,9 @@ web_search = 0.01
 # scope = "read write"             # optional: ask for these scopes
 # oauth_port = 8976                # optional: local port that receives the sign-in redirect
 # auto_approve_tools = []
+# Optional local job-search tools. This does not connect any live job source.
+# [job_search]
+# enabled = true
 """
 
 SAMPLE_NOTE = """\
@@ -704,6 +707,11 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
         ))
     scratchpad = Scratchpad(state_dir(base) / "scratch" / name)
     scratch_tools(registry, scratchpad)
+    if config.get("job_search", {}).get("enabled", False):
+        from .jobs.tools import job_tools
+        from .jobs.workflow import Workflow
+
+        job_tools(registry, Workflow(state_dir(base) / "jobs.sqlite", base / config.get("workspace", "workspace")))
     reference = drawing_reference() if present and config.get("present_results", True) else ""
     guide = PRESENTING if reference else ""
     # Whether the language reference is in the conversation he can see. A summarised conversation
@@ -814,6 +822,10 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
 
 
 async def run(args):
+    if args.command == "jobs":
+        from .jobs.cli import run as run_jobs
+
+        return run_jobs(args)
     if args.command == "init":
         return init(Path.cwd())
     if args.command == "doctor":
@@ -898,6 +910,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="ATRM — Assistant to the Regional Manager")
     parser.add_argument("--config", default=str(default_config_path(Path.cwd())))
     sub = parser.add_subparsers(dest="command", required=True)
+    from .jobs.cli import add_parser as add_jobs_parser
+
+    add_jobs_parser(sub)
     sub.add_parser("init", help="Create atrm.toml, .env and a sample workspace in this folder")
     check = sub.add_parser("doctor", help="Check the setup: settings, key, skills and MCP servers")
     check.add_argument("--live", action="store_true", help="also make one small call to the model")
