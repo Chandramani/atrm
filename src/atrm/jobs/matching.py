@@ -1,7 +1,7 @@
 """Conservative literal evidence matching, not model judgment or a fit probability."""
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 from .contracts import FIELDS, term_match
 
@@ -71,11 +71,12 @@ def assess(vacancy, career):
             "titles": titles, "companies": current["company"], "verdict": verdict,
             "constraints": constraints, "unknown_fields": unknowns, "conflicting_fields": conflicts,
             "evidence_matches": support, "target_title_overlap": title_overlap,
-            "sources": [{k: v for k, v in item.items() if k != "job"} | {"url": item["job"]["url"], "message_ids": item["job"].get("message_ids", [])} for item in observed],
+            "sources": [{k: v for k, v in item.items() if k != "job"} | {"url": item["job"]["url"], "message_ids": item["job"].get("message_ids", []),
+                         **{k: item["job"][k] for k in ("attribution", "application_url", "provider_job_id") if k in item["job"]}} for item in observed],
             "verification": "imported observations only; no current posting or employer verification"}
 
 
-def shortlist(store):
+def shortlist(store, *, now=None):
     career = store.get_profile()
     sources = store.sources()
     # Latest reported observation per source; source history remains available separately.
@@ -84,13 +85,24 @@ def shortlist(store):
         latest[source["source"]] = source
     incomplete = [s["source"] for s in latest.values() if s["status"] != "ok" or s["warnings"] or s["filters_dropped"]]
     inventory = store.vacancies()
-    jobs = [assess(job, career["profile"]) for job in inventory if job["stage"] not in ("rejected", "closed")]
+    observed_now = now or datetime.now(UTC)
+    def expired(job):
+        observations = [o for o in job["observations"] if o["job"].get("provider") == "himalayas"]
+        if not observations:
+            return False
+        latest_observation = max(observations, key=lambda o: datetime.fromisoformat(o["retrieved_at"]))
+        expires = latest_observation["job"].get("expires_at")
+        return bool(expires and datetime.fromisoformat(expires) <= observed_now)
+    expired_ids = {job["id"] for job in inventory if expired(job)}
+    jobs = [assess(job, career["profile"]) for job in inventory
+            if job["stage"] not in ("rejected", "closed") and job["id"] not in expired_ids]
     order = {"consider": 0, "needs_review": 1, "mismatch": 2}
     jobs.sort(key=lambda j: (order[j["verdict"]], -int(j["target_title_overlap"]),
                              -len({m["term"].casefold() for m in j["evidence_matches"]}), j["id"]))
     return {"profile_revision": career["revision"], "discovery_status": "not_started" if not sources else (
                 "incomplete" if incomplete else "imported_snapshots_only"),
             "incomplete_sources": incomplete, "sources": list(latest.values()), "jobs": jobs,
-            "archived_jobs": len(inventory) - len(jobs),
+            "archived_jobs": sum(j["stage"] in ("rejected", "closed") for j in inventory),
+            "expired_jobs": len(expired_ids),
             "method": "literal evidence overlap and declared constraints; not a semantic fit score",
             "effects": "local observations and tracking only; no applications or outreach"}

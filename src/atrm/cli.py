@@ -825,7 +825,7 @@ async def run(args):
     if args.command == "jobs":
         from .jobs.cli import run as run_jobs
 
-        return run_jobs(args)
+        return await run_jobs(args)
     if args.command == "init":
         return init(Path.cwd())
     if args.command == "doctor":

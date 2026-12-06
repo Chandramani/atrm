@@ -20,9 +20,11 @@ authored demonstration without a model key or account connection:
 atrm jobs demo --directory /tmp/atrm-job-demo
 ```
 
-[Job-search walkthrough and boundaries](docs/job-search.md). LinkedIn browser
-access, Gmail alert fetching, public-job APIs and Himalayas remain unconnected;
-the current implementation imports saved snapshots and parses saved alert messages.
+[Job-search walkthrough and boundaries](docs/job-search.md). The additional
+[collection layer](docs/job-collection.md) has Himalayas JSON API and scoped Gmail
+adapters with plan-only defaults and explicit live activation. Tests use mocks;
+no live source or account has been connected. LinkedIn browser/MCP integration
+and additional providers remain separate work.
 
 ## Start in five minutes
 

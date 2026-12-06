@@ -101,6 +101,19 @@ def posting(value):
     if not isinstance(value, dict):
         raise ValueError("Each job must be an object")
     result = {"url": url(value.get("url"))}
+    if value.get("provider_job_id"):
+        if value.get("provider") != "himalayas":
+            raise ValueError("Unknown provider identity namespace")
+        result.update(provider="himalayas", provider_job_id=string(value["provider_job_id"], "provider job id", 1000))
+    if value.get("expires_at"):
+        result["expires_at"] = timestamp(value["expires_at"])
+    if value.get("application_url"):
+        result["application_url"] = url(value["application_url"])
+    if "attribution" in value:
+        item = value["attribution"]
+        if not isinstance(item, dict):
+            raise ValueError("attribution must be an object")
+        result["attribution"] = {"name": string(item.get("name"), "attribution", 200), "url": url(item.get("url"))}
     if value.get("employer_url"):
         result["employer_url"] = url(value["employer_url"])
     if "message_ids" in value:
@@ -126,7 +139,8 @@ def posting(value):
 
 
 def aliases(job):
-    keys = {"url:" + canonical(job["url"])}
+    keys = ({"himalayas:" + job["provider_job_id"]} if job.get("provider") == "himalayas"
+            else {"url:" + canonical(job["url"])})
     identifier = linkedin_id(job["url"])
     if identifier:
         keys.add("linkedin:" + identifier)
@@ -178,7 +192,9 @@ def snapshot(value):
               "filters_dropped": strings(value.get("filters_dropped", []), "filters_dropped")}
     if result["evidence_type"] not in ("authored_fixture", "imported_snapshot"):
         raise ValueError("evidence_type must distinguish authored_fixture from imported_snapshot")
-    items = alert_jobs(value.get("messages", [])) if value["kind"] == "linkedin_alerts" else value.get("jobs", [])
+    if "messages" in value and value.get("jobs"):
+        raise ValueError("Use raw alert messages or normalized jobs, not both")
+    items = alert_jobs(value["messages"]) if value["kind"] == "linkedin_alerts" and "messages" in value else value.get("jobs", [])
     if not isinstance(items, list) or len(items) > 500:
         raise ValueError("A snapshot may contain at most 500 jobs")
     if result["status"] in ("failed", "expired", "throttled", "unavailable") and items:

@@ -1,4 +1,4 @@
-"""Offline job commands. No model key, SDK client, browser or remote connector."""
+"""Job commands: local operations by default; source collection requires explicit --live."""
 
 import json
 import tomllib
@@ -10,7 +10,7 @@ from .workflow import Workflow
 
 
 def add_parser(sub):
-    jobs = sub.add_parser("jobs", help="Offline job-search profile, source imports, shortlist and local tracking")
+    jobs = sub.add_parser("jobs", help="Job-search profile, collection plans, shortlist and local tracking")
     commands = jobs.add_subparsers(dest="jobs_command", required=True)
     demo = commands.add_parser("demo", help="Run the authored offline workflow in a new empty folder")
     demo.add_argument("--directory", type=Path, required=True)
@@ -21,6 +21,13 @@ def add_parser(sub):
     show = commands.add_parser("shortlist", help="Explain literal evidence matches, constraints and unknowns")
     show.add_argument("--output", help="Also save the report to this workspace path")
     commands.add_parser("pipeline", help="Show local tracking and source history")
+    collect = commands.add_parser("collect", help="Review a collection plan; source requests require --live")
+    collect.add_argument("--plan", required=True, help="Collection-plan JSON file inside the workspace")
+    collect.add_argument("--run", required=True, help="Stable run ID; completed/capped runs are not rerun")
+    collect.add_argument("--resume", action="store_true", help="Explicitly resume an interrupted run without resetting limits")
+    collect.add_argument("--live", action="store_true", help="Permit read-only source requests using existing access; never signs in")
+    status = commands.add_parser("collection-status", help="Read a saved collection checkpoint without source access")
+    status.add_argument("--run", required=True)
     mark = commands.add_parser("mark", help="Record your decision locally; never sends an application")
     mark.add_argument("job_id")
     mark.add_argument("stage", choices=STAGES)
@@ -54,14 +61,22 @@ def demo(directory):
             "directory": str(directory), "imports": imports, "report": report, "export": saved}
 
 
-def run(args):
+async def run(args):
     if args.jobs_command == "demo":
         result = demo(args.directory)
     else:
         path = Path(args.config).resolve()
         config = tomllib.loads(path.read_text()) if path.exists() else {}
         workflow = Workflow(state_dir(path.parent) / "jobs.sqlite", path.parent / config.get("workspace", "workspace"))
-        if args.jobs_command == "profile":
+        if args.jobs_command == "collect":
+            from .source_runtime import collect
+
+            result = await collect(args, config, path.parent, workflow)
+        elif args.jobs_command == "collection-status":
+            from .collection import collection_status
+
+            result = collection_status(workflow.database, args.run)
+        elif args.jobs_command == "profile":
             result = workflow.set_profile(args.file) if args.file else workflow.profile()
         elif args.jobs_command == "import":
             result = workflow.import_snapshot(args.path)

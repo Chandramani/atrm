@@ -56,29 +56,33 @@ class Store:
         return {"revision": row["revision"], "profile": json.loads(row["payload"])}
 
     def ingest(self, value):
-        checked = snapshot(value)  # validate every record before beginning a transaction
-        identifier = checked["snapshot_id"]
+        checked = snapshot(value)
         with self.db:
-            if self.db.execute("SELECT 1 FROM snapshots WHERE id=?", (identifier,)).fetchone():
-                return {"snapshot_id": identifier, "replayed": True, "new_jobs": 0}
-            # Keep the original snapshot, not just a lossy canonical representation.
-            self.db.execute("INSERT INTO snapshots VALUES (?, ?)", (identifier, json.dumps(value)))
-            created = 0
-            for job in checked["jobs"]:
-                keys = aliases(job)
-                known = {row[0] for key in keys for row in self.db.execute("SELECT job_id FROM aliases WHERE alias=?", (key,))}
-                if len(known) > 1:
-                    raise ValueError("Snapshot bridges existing vacancy records; manual reconciliation required")
-                primary = next((key for key in keys if key.startswith("linkedin:")),
-                               "url:" + canonical(job.get("employer_url", job["url"])))
-                job_id = next(iter(known)) if known else "job-" + digest(primary)[:20]
-                if not known:
-                    self.db.execute("INSERT INTO jobs(id) VALUES (?)", (job_id,))
-                    created += 1
-                for key in keys:
-                    self.db.execute("INSERT OR IGNORE INTO aliases VALUES (?, ?)", (key, job_id))
-                self.db.execute("INSERT OR IGNORE INTO observations VALUES (?, ?, ?)",
-                                (identifier, job_id, json.dumps(job, sort_keys=True)))
+            return self._ingest(value, checked)
+
+    def _ingest(self, value, checked):
+        """Caller owns the transaction; collection checkpoints commit with observations."""
+        identifier = checked["snapshot_id"]
+        if self.db.execute("SELECT 1 FROM snapshots WHERE id=?", (identifier,)).fetchone():
+            return {"snapshot_id": identifier, "replayed": True, "new_jobs": 0}
+        # Keep the original snapshot, not just a lossy canonical representation.
+        self.db.execute("INSERT INTO snapshots VALUES (?, ?)", (identifier, json.dumps(value)))
+        created = 0
+        for job in checked["jobs"]:
+            keys = aliases(job)
+            known = {row[0] for key in keys for row in self.db.execute("SELECT job_id FROM aliases WHERE alias=?", (key,))}
+            if len(known) > 1:
+                raise ValueError("Snapshot bridges existing vacancy records; manual reconciliation required")
+            primary = next((key for key in keys if key.startswith(("linkedin:", "himalayas:"))),
+                           "url:" + canonical(job.get("employer_url", job["url"])))
+            job_id = next(iter(known)) if known else "job-" + digest(primary)[:20]
+            if not known:
+                self.db.execute("INSERT INTO jobs(id) VALUES (?)", (job_id,))
+                created += 1
+            for key in keys:
+                self.db.execute("INSERT OR IGNORE INTO aliases VALUES (?, ?)", (key, job_id))
+            self.db.execute("INSERT OR IGNORE INTO observations VALUES (?, ?, ?)",
+                            (identifier, job_id, json.dumps(job, sort_keys=True)))
         return {"snapshot_id": identifier, "replayed": False, "new_jobs": created,
                 "observations": len(checked["jobs"]), "source_status": checked["status"]}
 
