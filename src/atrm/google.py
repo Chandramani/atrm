@@ -222,6 +222,8 @@ class GoogleClient:
                 detail = response.text[:200]
             error = GoogleError(f"Google answered {response.status_code}: {detail}")
             error.status = response.status_code
+            retry = response.headers.get("retry-after", "")
+            error.retry_after = min(int(retry), 86400) if retry.isdigit() and len(retry) <= 6 else None
             raise error
         if raw:
             if len(response.content) > MAX_DOWNLOAD:

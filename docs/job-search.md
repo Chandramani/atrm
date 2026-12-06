@@ -2,9 +2,11 @@
 
 ATRM can now take an explicitly saved career profile and source snapshots through
 imports, deduplication, evidence matching, a shortlist and local pipeline decisions.
-This is an implemented **offline workflow**, not connected job discovery. No LinkedIn
-connector, browser session, Gmail polling, public-job API or Himalayas connection is
-installed or activated by it.
+The core commands are an implemented **offline workflow**. The additional
+[collection layer](job-collection.md) has tested Himalayas JSON API and scoped Gmail
+adapters behind explicit activation; no live source has been connected or validated
+for this implementation. LinkedIn browser installation/sign-in and hosted MCP
+integration remain separate work.
 
 ## Run without a model key
 
@@ -213,17 +215,17 @@ storage or a deletion service. Exported shortlists can also contain private care
 excerpts. Do not commit them. The ordinary workspace and state paths are ignored
 by Git.
 
-## Next integration work: proposed, not connected
+## Collection and remaining integration work
 
-1. Add reviewed live source adapters that produce this import contract. Arbitrary
-   provider API/MCP responses are not automatically compatible with it.
-2. Prepare a pinned, discovery-only LinkedIn browser connector with explicit login,
-   no automatic browser-cookie import, and its remote tool catalog disabled.
-3. Map selected Gmail job-alert results, public-job providers and Himalayas output
-   into shared snapshots, retaining status, provenance and incomplete fields.
-4. Validate source freshness and employer details, then separately assess whether
-   model-assisted matching improves usefulness over this literal baseline.
+The [collection guide](job-collection.md) describes the implemented Himalayas JSON
+API and Gmail adapters, plan-only defaults, explicit live activation, immutable
+limits, source receipts and interruption recovery. Their tests use mocks; no live
+source pilot or model evaluation has been run. They produce the shared snapshot
+contract above and preserve local pipeline decisions.
 
+Still proposed: a separately approved read-only source pilot; a reviewed and pinned
+LinkedIn browser connector with discovery-only permissions and explicit session
+controls; hosted MCP/public-provider adapters; and semantic matching evaluation.
 No installation, sign-in, source request, model evaluation, outreach or application
 is authorized merely by this roadmap. Historical meeting-review and injection
 evidence remains unchanged and does not measure this new workflow.
