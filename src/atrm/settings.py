@@ -18,6 +18,13 @@ class SettingsError(ValueError):
     """Something about a connection's settings that the user can fix."""
 
 
+def validate_tool_allowlist(value):
+    """An explicit list of exact remote tool names; an empty list allows none."""
+    if not isinstance(value, list) or any(not isinstance(v, str) or not v.strip() for v in value):
+        raise ValueError("allowed_tools must be a list of non-empty remote tool names")
+    return [v.strip() for v in value]
+
+
 def clean(name, given):
     """A connection's settings as they will be saved, from what the interface sent.
 
@@ -56,6 +63,11 @@ def clean(name, given):
         block["command"], block["args"] = command, arguments
     else:
         raise SettingsError("A connection is either a remote server (http) or a local program (stdio).")
+    if "allowed_tools" in given:
+        try:
+            block["allowed_tools"] = validate_tool_allowlist(given["allowed_tools"])
+        except ValueError as error:
+            raise SettingsError(str(error)) from None
     for key in LISTS:
         values = given.get(key)
         if values:
@@ -126,7 +138,7 @@ def describe(name, block, connected=None, failed=None):
         status, reason = "failed", failed[name]
     return {"name": name, "transport": kind, "target": target, "command": block.get("command", ""),
             "args": list(block.get("args", [])), "auth": auth, "status": status, "reason": reason,
-            "tools": tools, **{key: list(block.get(key, [])) for key in LISTS},
+            "tools": tools, "allowed_tools": block.get("allowed_tools"), **{key: list(block.get(key, [])) for key in LISTS},
             **{key: bool(block.get(key, False)) for key in FLAGS}, "private": block.get("private", True)}
 
 

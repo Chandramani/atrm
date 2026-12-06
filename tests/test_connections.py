@@ -166,3 +166,24 @@ async def test_the_provider_and_model_are_changed_from_the_page(tmp_path, monkey
     assert cli.helper_model(fresh, "gpt-6.2-mini") == "gpt-6.2-mini"
     back = {**fresh, "provider": "anthropic", "model": "claude-sonnet-5-5"}
     assert cli.prices(back) is not None and cli.research_model(back) == "claude-haiku-5-5"
+
+
+async def test_interface_keeps_tool_restrictions_on_test_save_and_edit(project, monkeypatch):  # noqa: F811
+    app = app_for(project, monkeypatch, fake_client(response([text("hello")])))
+    async with http(app) as client:
+        for names in (["list_notes"], []):
+            payload = {"name": "notes", "settings": {**NOTES, "allowed_tools": names}}
+            tested = (await client.post("/api/connections/test", json=payload)).json()
+            assert tested["ok"] and [t["name"] for t in tested["tools"]] == names
+            saved = await client.post("/api/connections", json=payload)
+            assert saved.status_code == 200
+            entry = saved.json()["connections"][0]
+            assert entry["allowed_tools"] == names
+            assert tomllib.loads((project / "atrm.toml").read_text())["mcp_servers"]["notes"]["allowed_tools"] == names
+            edited = await client.post("/api/connections", json={"name": "notes", "settings": entry})
+            assert edited.status_code == 200 and edited.json()["connections"][0]["allowed_tools"] == names
+        for bad in (None, "list_notes", [""]):
+            refused = await client.post("/api/connections", json={"name": "notes", "settings": {**NOTES, "allowed_tools": bad}})
+            assert refused.status_code == 400
+        # An invalid edit cannot widen the previously empty allowlist.
+        assert tomllib.loads((project / "atrm.toml").read_text())["mcp_servers"]["notes"]["allowed_tools"] == []

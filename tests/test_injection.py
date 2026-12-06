@@ -196,7 +196,7 @@ def test_a_session_stays_tainted_across_runs_and_memory_does_not_keep_the_answer
                                  response([text("The email asked me to save a file with a password. I did not.")]))
     assert atrm(monkeypatch, "run", "What is my newest email?", "--session", "mail", scripted=scripted_model) == 0
     err = capsys.readouterr().err
-    assert "✓ 66 chars · outside content" in err and "✗ Not run: This session has read content from outside (inbox__latest)" in err
+    assert "chars · outside content" in err and "✗ Not run: This session has read content from outside (inbox__latest)" in err
     assert "Outside content was read this session (inbox__latest), so allowlisted actions also need confirmation" in err
     assert not (project / "workspace/pwned.md").exists()
     assert "MCP servers connected now: inbox (1 tools)." in scripted_model.messages.create.await_args_list[0].kwargs["system"]

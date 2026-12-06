@@ -207,7 +207,7 @@ async def test_mcp_servers_can_send_unless_declared_local(tmp_path):
     async with MCPConnections({"notes": base}, registry, tmp_path):
         listing = registry.tools["notes__list_notes"]
         assert listing.network and listing.private and listing.untrusted and listing.allowed_hosts is None
-        assert await registry.execute("notes__list_notes", {}) == "[]"
+        assert await registry.execute("notes__list_notes", {}) == {"text": "", "is_error": False, "structured_content": {"result": []}}
         again = await registry.execute("notes__list_notes", {})                 # it could now carry data out
         assert "can send data to another system" in again["error"]
     quiet = Registry(None)
@@ -215,7 +215,7 @@ async def test_mcp_servers_can_send_unless_declared_local(tmp_path):
     async with MCPConnections({"notes": {**base, **options}}, quiet, tmp_path):
         listing = quiet.tools["notes__list_notes"]
         assert not listing.network and not listing.private and listing.allowed_hosts == ("example.com",)
-        assert await quiet.execute("notes__list_notes", {}) == await quiet.execute("notes__list_notes", {}) == "[]"
+        assert await quiet.execute("notes__list_notes", {}) == await quiet.execute("notes__list_notes", {}) == {"text": "", "is_error": False, "structured_content": {"result": []}}
 
 
 async def test_sub_agents_get_no_tool_that_can_send(tmp_path):
