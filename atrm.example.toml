@@ -2,7 +2,7 @@
 provider = "anthropic"             # or "openai" or "gemini", with that provider's key in .env and one of its models below
 model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
-skills_dir = "skills"              # your own skills; three are built in
+skills_dir = "skills"              # your own skills; four are built in
 max_steps = 20                     # model turns per task, 1 to 100
 max_tokens = 16000                 # longest single reply
 
@@ -121,3 +121,6 @@ web_search = 0.01
 # scope = "read write"             # optional: ask for these scopes
 # oauth_port = 8976                # optional: local port that receives the sign-in redirect
 # auto_approve_tools = []
+# Optional local job-search tools. This does not connect any live job source.
+# [job_search]
+# enabled = true

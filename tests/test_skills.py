@@ -10,7 +10,7 @@ def add(folder, name, body="Read notes first.", description="Prepare a brief"):
 
 def test_built_in_skills_load_without_a_user_folder(tmp_path):
     for skills in (load_skills(), load_skills(tmp_path / "absent")):
-        assert set(skills) == {"daily-brief", "weekly-review", "research-folder"}
+        assert set(skills) == {"daily-brief", "weekly-review", "research-folder", "job-search"}
         assert all(s["builtin"] and s["instructions"].strip() for s in skills.values())
 
 
@@ -45,7 +45,7 @@ async def test_skills_are_listed_added_changed_and_removed_from_the_web_interfac
     config, base = cli.load_config(path)
     async with http(create_app(config, base, token=TOKEN, config_path=path)) as client:
         listed = (await client.get("/api/skills")).json()["skills"]
-        assert [s["name"] for s in listed] == ["daily-brief", "research-folder", "weekly-review"] and all(s["builtin"] for s in listed)
+        assert [s["name"] for s in listed] == ["daily-brief", "job-search", "research-folder", "weekly-review"] and all(s["builtin"] for s in listed)
         assert "write_file" in listed[0]["tools"] and listed[0]["instructions"].startswith("1. ")
 
         prep = {"name": "meeting-prep", "description": "Prepare  for a meeting\nfrom past notes.",

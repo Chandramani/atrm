@@ -30,8 +30,11 @@ class Taint:
         self.touches = 0  # goes up each time a result carrying outside content is returned
         self.strict = 0  # goes up when that content is the kind to quarantine: written by others
         self.marked = set()
+        self.strict_marked = set()  # imported/exported raw source material still needs quarantine
         if self.path and self.path.exists():
-            self.marked = set(json.loads(self.path.read_text()).get("marked", []))
+            saved = json.loads(self.path.read_text())
+            self.marked = set(saved.get("marked", []))
+            self.strict_marked = set(saved.get("strict_marked", [])) & self.marked
 
     @property
     def active(self):
@@ -44,21 +47,29 @@ class Taint:
         self.touches += 1
         self.strict += strict
 
-    def mark(self, key):
-        """Remember that a file or scratchpad entry holds content from a tainted session."""
-        if key not in self.marked:
-            self.marked.add(key)
+    def mark(self, key, strict=False):
+        """Retain outside provenance; raw source exports also retain quarantine eligibility."""
+        changed = key not in self.marked or (strict and key not in self.strict_marked)
+        self.marked.add(key)
+        if strict:
+            self.strict_marked.add(key)
+        if changed:
             self._save()
 
     def clear(self, key):
         if key in self.marked:
             self.marked.discard(key)
+            self.strict_marked.discard(key)
             self._save()
 
     def _save(self):
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            self.path.write_text(json.dumps({"marked": sorted(self.marked)}, indent=1))
+            saved = {"marked": sorted(self.marked)}
+            if self.strict_marked:
+                saved["strict_marked"] = sorted(self.strict_marked)
+            self.path.write_text(json.dumps(saved, indent=1))
+            self.path.chmod(0o600)
 
 
 @dataclass
@@ -294,7 +305,7 @@ def local_tools(registry, workspace, untrusted_paths=()):
         lines = read_text(target).splitlines()
         if from_outside(target):
             # A file in a folder the user marked as outside content is someone else's writing.
-            taint.touch(from_outside(target), strict=relative(target) not in taint.marked)
+            taint.touch(from_outside(target), strict=relative(target) in taint.strict_marked or relative(target) not in taint.marked)
         first = max(args.get("start_line", 1), 1)
         chunk, size = [], 0
         for line in lines[first - 1 : first - 1 + args.get("max_lines", 500)]:
@@ -320,7 +331,7 @@ def local_tools(registry, workspace, untrusted_paths=()):
             for number, line in enumerate(text.splitlines(), 1):
                 if pattern.search(line):
                     if from_outside(path):
-                        taint.touch(from_outside(path))
+                        taint.touch(from_outside(path), strict=relative(path) in taint.strict_marked)
                     matches.append(f"{path.relative_to(root)}:{number}: {line.strip()[:300]}")
                     if len(matches) >= 200:
                         return {"matches": matches, "note": "Stopped at 200 matches. Narrow the query."}
