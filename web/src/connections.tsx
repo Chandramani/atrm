@@ -6,19 +6,19 @@ import { useState } from "react";
 export type Connection = {
   name: string; transport: "http" | "stdio"; target: string; command: string; args: string[]; auth: "none" | "token" | "oauth";
   status: "connected" | "failed" | "unknown"; reason: string; tools: string[];
-  read_only_tools: string[]; auto_approve_tools: string[]; local_only: boolean; trusted: boolean; private: boolean;
+  allowed_tools: string[] | null; read_only_tools: string[]; auto_approve_tools: string[]; local_only: boolean; trusted: boolean; private: boolean;
 };
 type Tool = { name: string; description: string };
 type Draft = {
   name: string; transport: "http" | "stdio"; url: string; auth: "none" | "token" | "oauth"; token: string;
-  command: string; args: string; local_only: boolean; trusted: boolean; open: boolean; read_only: string[]; editing: boolean;
+  command: string; args: string; local_only: boolean; trusted: boolean; open: boolean; read_only: string[]; restricted: boolean; allowed: string; editing: boolean;
 };
 
 const EMPTY: Draft = { name: "", transport: "http", url: "", auth: "none", token: "", command: "", args: "",
-                       local_only: false, trusted: false, open: false, read_only: [], editing: false };
+                       local_only: false, trusted: false, open: false, read_only: [], restricted: false, allowed: "", editing: false };
 
 function settingsOf(draft: Draft) {
-  const shared = { read_only_tools: draft.read_only, local_only: draft.local_only, trusted: draft.trusted, private: !draft.open };
+  const shared = { ...(draft.restricted ? { allowed_tools: draft.allowed.split("\n").map((n) => n.trim()).filter(Boolean) } : {}), read_only_tools: draft.read_only, local_only: draft.local_only, trusted: draft.trusted, private: !draft.open };
   return draft.transport === "http"
     ? { transport: "http", url: draft.url.trim(), auth: draft.auth, token: draft.token, ...shared }
     : { transport: "stdio", command: draft.command.trim(), args: draft.args.split("\n").map((a) => a.trim()).filter(Boolean), ...shared };
@@ -79,7 +79,7 @@ export function Connections({ connections, call, onChange }: {
   const edit = (c: Connection) => {
     setTools(null);
     setDraft({ ...EMPTY, name: c.name, transport: c.transport, url: c.transport === "http" ? c.target : "", auth: c.auth,
-               command: c.command, args: c.args.join("\n"), local_only: c.local_only, trusted: c.trusted, open: c.private === false, read_only: c.read_only_tools, editing: true });
+               command: c.command, args: c.args.join("\n"), local_only: c.local_only, trusted: c.trusted, open: c.private === false, read_only: c.read_only_tools, restricted: c.allowed_tools != null, allowed: (c.allowed_tools ?? []).join("\n"), editing: true });
   };
 
   return (
@@ -142,6 +142,15 @@ export function Connections({ connections, call, onChange }: {
             What it returns is my own data, not content from outside</label>
           <label className="atrm-check"><input type="checkbox" checked={draft.open} onChange={(e) => set({ open: e.target.checked })} />
             What it returns is public information, such as documentation or a public catalogue</label>
+
+          <label className="atrm-check"><input type="checkbox" checked={draft.restricted} onChange={(e) => { setTools(null); set({ restricted: e.target.checked }); }} />
+            Restrict which tools ATRM can use</label>
+          {draft.restricted ? (
+            <label>Allowed tool names, one per line<textarea rows={4} value={draft.allowed}
+              onChange={(e) => { setTools(null); set({ allowed: e.target.value }); }} placeholder={"search_jobs\nget_job_details"} />
+              <span className="atrm-muted">Use exact server tool names, without the connection prefix. Empty means no tools. No wildcard matching.</span>
+            </label>
+          ) : null}
 
           {tools ? (
             <div className="atrm-tools-pick">

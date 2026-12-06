@@ -63,6 +63,74 @@ headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
 - **Failures.** A server that cannot start or be reached is reported and skipped. The run continues with the rest, and the agent is told which sources are missing.
 - **Remote servers** use Streamable HTTP, with fixed headers or OAuth sign-in.
 
+### Restrict the tools a server exposes
+
+`allowed_tools` is a per-server list of exact **remote** tool names, without the
+connection prefix. For example, this exposes only the example server's reader:
+
+```toml
+[mcp_servers.notes]
+transport = "stdio"
+command = "python"
+args = ["examples/notes_server.py"]
+allowed_tools = ["list_notes"]
+read_only_tools = ["list_notes"]
+local_only = true
+```
+
+- Omit `allowed_tools` to keep the existing behavior: expose all discovered tools.
+- Set `allowed_tools = []` to expose none. The server still starts and is contacted
+  for discovery; this is not a way to prevent its startup code from running.
+- Names match exactly. There is no wildcard matching. Newly discovered tools are
+  excluded unless named. If a configured name is missing, that server is closed
+  and skipped, with an error; ATRM does not silently substitute another tool.
+- Invalid lists fail before a server starts or is contacted. Other configured
+  servers can still connect.
+- `read_only_tools` decides which exposed tools need no action approval.
+  `auto_approve_tools` controls approval for exposed actions. Neither setting,
+  `--approve`, nor `--yes` can expose a tool excluded by `allowed_tools`.
+- In Connections, enable **Restrict which tools ATRM can use** and enter one name
+  per line. Keeping that box checked with no names saves an empty restriction,
+  rather than removing it. The Test button lists only the permitted tools.
+
+This restricts calls through ATRM, not the server program's operating-system
+permissions or what an allowed tool does internally. Review a server before
+marking any of its tools read-only. Existing conversations apply saved connection
+changes after their current task finishes, as with other connection settings.
+
+### Structured results and failures
+
+Text-only MCP replies keep their existing text form. When a reply carries
+structured data or metadata, ATRM returns an envelope rather than discard either:
+
+```json
+{
+  "text": "Some requested filters were not applied.",
+  "is_error": false,
+  "structured_content": {
+    "items": [{"id": "example-123"}],
+    "section_errors": {"filters": {"error_type": "filters_dropped"}},
+    "pagination": {"next_offset": 25, "reason": "time_budget"}
+  }
+}
+```
+
+`structured_content` is the server's original data, including an empty object or
+an SDK `result` wrapper. ATRM does not unwrap or merge it into its own envelope.
+Provider `_meta` is retained separately when supplied, including namespaced error
+codes and retry hints. A protocol failure sets `is_error` and adds a top-level
+`error` message so the agent still records it as a failure. A nested data field
+called `error` does not, by itself, turn a successful MCP reply into a failure.
+Non-text blocks are not passed through; the envelope records their number as
+`omitted_content`.
+
+This preserves observations; it does not decide that partial results are complete,
+validate a provider's claims, or automatically retry, sign in or follow a recovery
+instruction. Structured data, metadata and error messages from outside remain
+untrusted content. Normal quarantine, context budgets and scratchpad offloading
+still apply after transport conversion; the parent model is not guaranteed to see
+the original envelope unchanged when those protections transform the content.
+
 ### Servers you sign in to (OAuth)
 
 Hosted MCP servers usually ask you to sign in. Mark the server with `auth = "oauth"`:

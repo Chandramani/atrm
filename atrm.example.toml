@@ -88,6 +88,7 @@ web_search = 0.01
 # transport = "stdio"
 # command = "python"
 # args = ["examples/notes_server.py"]
+# allowed_tools = ["list_notes"]     # expose only these exact remote names; [] exposes none
 # read_only_tools = ["list_notes"]   # tools that only read: never ask
 # auto_approve_tools = []            # tools that act: run unasked until outside content is read
 # trusted = true                     # this server's results are your own data, not outside content

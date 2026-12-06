@@ -20,13 +20,13 @@ async def test_real_stdio_server_discovery_and_action(tmp_path):
     registry = Registry(approval)
     async with MCPConnections({"notes": notes()}, registry, tmp_path) as connections:
         assert connections.connected == {"notes": ["notes__list_notes", "notes__add_note"]}
-        assert await registry.execute("notes__list_notes", {}) == "[]"
+        assert await registry.execute("notes__list_notes", {}) == {"text": "", "is_error": False, "structured_content": {"result": []}}
         approval.assert_not_awaited()
-        assert await registry.execute("notes__add_note", {"title": "hello", "content": "world"}) == "Created hello.txt"
+        assert await registry.execute("notes__add_note", {"title": "hello", "content": "world"}) == {"text": "Created hello.txt", "is_error": False, "structured_content": {"result": "Created hello.txt"}}
         approval.assert_awaited_once()
         # The server runs in the folder holding the settings, wherever ATRM was started.
         assert (tmp_path / "workspace/notes/hello.txt").read_text() == "world"
-        assert await registry.execute("notes__list_notes", {}) == "hello.txt"
+        assert await registry.execute("notes__list_notes", {}) == {"text": "hello.txt", "is_error": False, "structured_content": {"result": ["hello.txt"]}}
         failed = await registry.execute("notes__add_note", {"title": "bad title!", "content": "x"})
         assert "error" in failed and "letters, digits" in failed["error"]
     assert (tmp_path / ".atrm/logs/mcp-notes.log").exists()
@@ -64,7 +64,7 @@ async def test_a_broken_server_is_skipped_and_the_rest_still_load(tmp_path, monk
         assert "atrm-no-such-program-xyz" in connections.failed["missing"]
         assert "Connect" in connections.failed["dead"]
         assert list(connections.connected) == ["notes"]
-        assert await registry.execute("notes__list_notes", {}) == "[]"
+        assert await registry.execute("notes__list_notes", {}) == {"text": "", "is_error": False, "structured_content": {"result": []}}
     assert len(warnings) == 5 and all("Continuing without it" in w for w in warnings)
 
 
@@ -86,15 +86,15 @@ def test_tool_names_fit_the_model_api():
     assert len(long) == 64 and long != tool_name("server", "x" * 81)
 
 
-def test_results_are_flattened_to_text():
+def test_results_keep_text_and_structured_data():
     block = lambda **fields: SimpleNamespace(**fields)  # noqa: E731
     both = SimpleNamespace(content=[block(type="text", text="a"), block(type="text", text="b"), block(type="image")],
                            structured_content={"result": ["a", "b"]}, is_error=False)
-    assert flatten(both) == "a\nb\n[1 non-text item(s) omitted]"
+    assert flatten(both) == {"text": "a\nb", "is_error": False, "structured_content": {"result": ["a", "b"]}, "omitted_content": 1}
     only_data = SimpleNamespace(content=[], structured_content={"count": 2}, is_error=False)
-    assert flatten(only_data) == '{"count": 2}'
+    assert flatten(only_data) == {"text": "", "is_error": False, "structured_content": {"count": 2}}
     wrapped = SimpleNamespace(content=[], structured_content={"result": []}, is_error=False)
-    assert flatten(wrapped) == "[]"
+    assert flatten(wrapped) == {"text": "", "is_error": False, "structured_content": {"result": []}}
     failed = SimpleNamespace(content=[block(type="text", text="boom")], structured_content=None, is_error=True)
     assert flatten(failed) == {"error": "boom"}
     assert "error" in flatten(SimpleNamespace())
@@ -125,11 +125,11 @@ async def test_an_allowlisted_mcp_action_asks_again_once_outside_content_is_read
     async with MCPConnections(config, registry, tmp_path):
         assert registry.tools["notes__add_note"].requires_approval and "notes__add_note" in registry.auto_approve
         assert not registry.tools["notes__list_notes"].requires_approval
-        assert await registry.execute("notes__add_note", {"title": "first", "content": "x"}) == "Created first.txt"
+        assert await registry.execute("notes__add_note", {"title": "first", "content": "x"}) == {"text": "Created first.txt", "is_error": False, "structured_content": {"result": "Created first.txt"}}
         approval.assert_not_awaited()                              # allowlisted, and nothing from outside read yet
         assert registry.taint.source == "notes__add_note"          # its reply is outside content too
         refused = await registry.execute("notes__add_note", {"title": "second", "content": "x"})
         assert refused["error"].startswith("Not run: This session has read content from outside (notes__add_note)")
         assert not (tmp_path / "workspace/notes/second.txt").exists()
         assert "needs your confirmation even though it is allowlisted" in approval.await_args.args[2]
-        assert await registry.execute("notes__list_notes", {}) == "first.txt"      # reading never asks
+        assert await registry.execute("notes__list_notes", {}) == {"text": "first.txt", "is_error": False, "structured_content": {"result": ["first.txt"]}}      # reading never asks

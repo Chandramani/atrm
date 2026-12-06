@@ -76,7 +76,7 @@ async def test_sign_in_then_reuse_refresh_and_sign_out(oauth_server, browser, tm
 
     # Signing in opens the browser once and stores tokens and the client registration.
     connections, result = await connect(config, tmp_path, interactive=True)
-    assert connections.failed == {} and result == "signed in"
+    assert connections.failed == {} and result == {"text": "signed in", "is_error": False, "structured_content": {"result": "signed in"}}
     assert len(browser) == 1 and "code_challenge_method=S256" in browser[0]
     assert "Opening your browser to sign in to hosted" in capsys.readouterr().err
     assert tokens.stat().st_mode & 0o777 == 0o600
@@ -86,14 +86,14 @@ async def test_sign_in_then_reuse_refresh_and_sign_out(oauth_server, browser, tm
 
     # Later runs reuse the stored token: no browser.
     connections, result = await connect(config, tmp_path)
-    assert result == "signed in" and len(browser) == 1
+    assert result == {"text": "signed in", "is_error": False, "structured_content": {"result": "signed in"}} and len(browser) == 1
 
     # An expired token is renewed with the refresh token, still with no browser.
     key = next(k for k in stored if k.endswith(":tokens"))
     first["saved_at"] -= 7200
     tokens.write_text(json.dumps({**stored, key: json.dumps(first)}))
     connections, result = await connect(config, tmp_path)
-    assert result == "signed in" and len(browser) == 1
+    assert result == {"text": "signed in", "is_error": False, "structured_content": {"result": "signed in"}} and len(browser) == 1
     renewed = json.loads(json.loads(tokens.read_text())[key])["token"]["access_token"]
     assert renewed != first["token"]["access_token"]
 

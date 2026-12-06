@@ -1,6 +1,5 @@
 import asyncio
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -14,6 +13,7 @@ from mcp.client.streamable_http import create_mcp_http_client, streamable_http_c
 from mcp.types import PaginatedRequestParams
 
 from .paths import state_dir
+from .settings import validate_tool_allowlist
 from .tools import Tool
 
 
@@ -36,23 +36,35 @@ def tool_name(server, tool):
 
 
 def flatten(result):
-    """What the model reads from a tool result: its text, not the protocol envelope."""
+    """Keep text-only replies compatible; retain structured data and metadata together.
+
+    The envelope belongs to ATRM. Server-provided fields stay nested, so a data
+    field named ``error`` cannot masquerade as the MCP protocol's failure flag.
+    No ``result`` wrapper is removed: that key may be part of the server's data.
+    """
     content = getattr(result, "content", None)
     if content is None:
         return {"error": "The server asked for something ATRM does not support (for example, input)."}
     texts = [block.text for block in content if getattr(block, "type", "") == "text"]
     text = "\n".join(texts)
     structured = getattr(result, "structured_content", None)
-    if not text and structured is not None:
-        if isinstance(structured, dict) and list(structured) == ["result"]:
-            structured = structured["result"]  # the SDK's wrapper around a plain return value
-        text = json.dumps(structured, ensure_ascii=False, default=str)
+    meta = getattr(result, "meta", None)
+    failed = bool(getattr(result, "is_error", False))
     other = len(content) - len(texts)
+    if structured is not None or meta is not None:
+        envelope = {"text": text, "is_error": failed}
+        if structured is not None:
+            envelope["structured_content"] = structured
+        if meta is not None:
+            envelope["_meta"] = meta
+        if other:
+            envelope["omitted_content"] = other
+        if failed:
+            envelope["error"] = text or "The tool reported an error"
+        return envelope
     if other:
         text += f"\n[{other} non-text item(s) omitted]"
-    if getattr(result, "is_error", False):
-        return {"error": text or "The tool reported an error"}
-    return text
+    return {"error": text or "The tool reported an error"} if failed else text
 
 
 class MCPConnections:
@@ -115,6 +127,12 @@ class MCPConnections:
                 return session, tools
 
     def _register(self, name, config, session, tools):
+        exposed = None
+        if "allowed_tools" in config:
+            exposed = frozenset(validate_tool_allowlist(config["allowed_tools"]))
+            missing = exposed - {remote.name for remote in tools}
+            if missing:
+                raise ValueError("allowed_tools names not offered by this server: " + ", ".join(sorted(missing)))
         allowed = set(config.get("auto_approve_tools", []))
         read_only = set(config.get("read_only_tools", []))  # the user vouches these only read
         outside = not config.get("trusted", False)  # results come from outside unless declared trusted
@@ -124,6 +142,8 @@ class MCPConnections:
         hosts = tuple(h.lower() for h in config["allowed_hosts"]) if "allowed_hosts" in config else None
         registered = []
         for remote in tools:
+            if exposed is not None and remote.name not in exposed:
+                continue
             local = tool_name(name, remote.name)
             if local in self.registry.tools:
                 self.warn(f"MCP {name}: skipped tool {remote.name!r}, its name clashes with another tool")
@@ -132,6 +152,9 @@ class MCPConnections:
             # The remote name is bound here and never taken from the model's arguments.
             def handler(remote_name=remote.name):
                 async def call(arguments):
+                    # Defense at dispatch too; approval cannot widen this server's scope.
+                    if exposed is not None and remote_name not in exposed:
+                        return {"error": "Tool is not allowed for this MCP server"}
                     return flatten(await session.call_tool(remote_name, arguments))
 
                 return call
@@ -173,10 +196,14 @@ class MCPConnections:
     async def __aenter__(self):
         self.closing, self.tasks = asyncio.Event(), []
         for name, config in self.servers.items():
+            task = None
             ready = asyncio.get_running_loop().create_future()
             try:
                 if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
                     raise ValueError("server names may use letters, digits, _ and - only")
+                # Validate before starting a process or making any connection.
+                if "allowed_tools" in config:
+                    validate_tool_allowlist(config["allowed_tools"])
                 task = asyncio.create_task(self._serve(name, config, ready, self.closing))
                 self.tasks.append(task)
                 try:
@@ -184,12 +211,15 @@ class MCPConnections:
                 except TimeoutError:
                     task.cancel()
                     raise ConnectionError(f"no answer within {self.connect_timeout} seconds") from None
+                self._register(name, config, session, tools)
             except Exception as exc:  # noqa: BLE001 - one bad server must not stop the rest
                 ready.cancel()
+                if task is not None:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
                 self.failed[name] = str(exc) or type(exc).__name__
                 self.warn(f"MCP {name}: not connected ({self.failed[name]}). Continuing without it.")
                 continue
-            self._register(name, config, session, tools)
         return self
 
     async def __aexit__(self, *args):

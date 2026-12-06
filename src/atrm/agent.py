@@ -443,7 +443,7 @@ class Agent:
         before, strict_before = taint.touches, taint.strict
         result = await self.registry.execute(call["name"], call["input"])
         failed = isinstance(result, dict) and "error" in result
-        outside = taint.touches > before and not failed  # this result carries outside content
+        outside = taint.touches > before  # server errors can carry outside instructions too
         raw, extra = encode_result(result), []
         if outside:
             raw, invisible = clean_invisible(raw)
