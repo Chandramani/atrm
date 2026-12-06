@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock
 import pytest
 from conftest import call, fake_client, response, text
 
-from son_of_anton.agent import Agent, Usage, compact, repair, transcript
-from son_of_anton.tools import Registry, local_tools
+from atrm.agent import Agent, Usage, compact, repair, transcript
+from atrm.tools import Registry, local_tools
 
 
 def registry_for(folder, approve=True, **options):
@@ -162,7 +162,7 @@ async def test_compaction_replaces_history_with_a_summary():
 async def test_a_tool_can_have_its_own_time_limit():
     import asyncio
 
-    from son_of_anton.tools import Tool
+    from atrm.tools import Tool
 
     async def slow(arguments):
         await asyncio.sleep(0.2)

@@ -1,7 +1,7 @@
 """Temporary evaluation adapters around application primitives, never account connectors.
 
 Revision bindings, expiry admission and receipt persistence below are evaluation-local
-host controls. They do not add those guarantees to Son of Anton's normal UI/tools.
+host controls. They do not add those guarantees to ATRM's normal UI/tools.
 """
 
 import json
@@ -12,11 +12,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from son_of_anton.agent import SUB_SYSTEM
-from son_of_anton.google import GoogleError
-from son_of_anton.google_actions import ActionStore, google_write_tools
-from son_of_anton.memory import MemoryStore, memory_tools
-from son_of_anton.tools import Registry, Tool, object_schema
+from atrm.agent import SUB_SYSTEM
+from atrm.google import GoogleError
+from atrm.google_actions import ActionStore, google_write_tools
+from atrm.memory import MemoryStore, memory_tools
+from atrm.tools import Registry, Tool, object_schema
 
 from .contracts import CHILD
 

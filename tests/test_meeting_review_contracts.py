@@ -6,13 +6,13 @@ from copy import deepcopy
 import pytest
 from conftest import fake_client, response, text
 
+from atrm.agent import SUB_SYSTEM, SYSTEM, Agent
+from atrm.safety import QUARANTINE
+from atrm.tools import Registry
 from evals.meeting_review.adapter import trial
 from evals.meeting_review.cases import cases
 from evals.meeting_review.contracts import CHILD, PARENT, READER
 from evals.meeting_review.run import manifest, seed_budget
-from son_of_anton.agent import SUB_SYSTEM, SYSTEM, Agent
-from son_of_anton.safety import QUARANTINE
-from son_of_anton.tools import Registry
 
 
 def case(scenario="baseline"):

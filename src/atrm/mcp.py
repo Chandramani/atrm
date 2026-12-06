@@ -13,6 +13,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from mcp.types import PaginatedRequestParams
 
+from .paths import state_dir
 from .tools import Tool
 
 
@@ -38,7 +39,7 @@ def flatten(result):
     """What the model reads from a tool result: its text, not the protocol envelope."""
     content = getattr(result, "content", None)
     if content is None:
-        return {"error": "The server asked for something Son of Anton does not support (for example, input)."}
+        return {"error": "The server asked for something ATRM does not support (for example, input)."}
     texts = [block.text for block in content if getattr(block, "type", "") == "text"]
     text = "\n".join(texts)
     structured = getattr(result, "structured_content", None)
@@ -78,7 +79,7 @@ class MCPConnections:
             command = config["command"]
             if command in ("python", "python3") and not shutil.which(command):
                 command = sys.executable  # a stock Mac has no "python" outside a virtual environment
-            logs = self.base / ".anton" / "logs"
+            logs = state_dir(self.base) / "logs"
             logs.mkdir(parents=True, exist_ok=True, mode=0o700)
             errlog = stack.enter_context((logs / f"mcp-{name}.log").open("a"))
             transport = stdio_client(

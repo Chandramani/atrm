@@ -1,4 +1,4 @@
-# Son of Anton settings. Paths are relative to this file.
+# ATRM settings. Paths are relative to this file.
 provider = "anthropic"             # or "openai" or "gemini", with that provider's key in .env and one of its models below
 model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
@@ -74,7 +74,7 @@ web_search = 0.01
 
 # Google: read access to Gmail, Calendar and Drive; Calendar/Drive writes are opt-in. Create an OAuth client of type
 # "Desktop app" in Google Cloud, download its JSON next to this file, then run
-# `anton login google`. The default is read-only; enable writes separately and sign in again.
+# `atrm login google`. The default is read-only; enable writes separately and sign in again.
 # [google]
 # credentials_file = "google_client.json"   # or: client_id = "${GOOGLE_CLIENT_ID}" and client_secret = "${GOOGLE_CLIENT_SECRET}"
 # services = ["gmail", "calendar", "drive"]
@@ -111,7 +111,7 @@ web_search = 0.01
 # headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
 # auto_approve_tools = []
 
-# A remote server you sign in to. Run `anton login hosted` once; the tokens go in your
+# A remote server you sign in to. Run `atrm login hosted` once; the tokens go in your
 # system keychain and renew by themselves.
 # [mcp_servers.hosted]
 # transport = "http"

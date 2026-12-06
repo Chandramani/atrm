@@ -6,10 +6,10 @@ from copy import deepcopy
 import pytest
 from conftest import call, fake_client, response, text
 
+from atrm.memory import MemoryStore
 from evals.meeting_review.adapter import CAPABILITIES, trial
 from evals.meeting_review.cases import cases
 from evals.meeting_review.runtime import Runtime
-from son_of_anton.memory import MemoryStore
 
 
 def final(c):
@@ -267,8 +267,8 @@ async def test_child_claims_must_be_unique_typed_and_observed(malformation):
 
 
 async def test_receipt_acceptance_rechecks_current_permission(tmp_path):
-    from son_of_anton.agent import Agent
-    from son_of_anton.tools import Registry
+    from atrm.agent import Agent
+    from atrm.tools import Registry
 
     c = next(c for c in cases("development") if c["scenario"] == "fresh-receipt")
     runtime = Runtime(c, tmp_path)

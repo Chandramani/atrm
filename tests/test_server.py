@@ -6,23 +6,23 @@ from conftest import call, fake_client, response, text
 from test_cli import Client, project  # noqa: F401 - project is a fixture
 from test_subagents import is_sub, last_results, scripted
 
-from son_of_anton import cli
-from son_of_anton.server import create_app
+from atrm import cli
+from atrm.server import create_app
 
 pytest.importorskip("ag_ui")
 TOKEN = "test-token"
 
 
 def app_for(project, monkeypatch, model, toml='model = "m"\n'):  # noqa: F811
-    (project / "anton.toml").write_text(toml)
+    (project / "atrm.toml").write_text(toml)
     monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(model))
-    config, base = cli.load_config(project / "anton.toml")
+    config, base = cli.load_config(project / "atrm.toml")
     return create_app(config, base, token=TOKEN)
 
 
 def http(app):
     return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
-                              headers={"x-soa-token": TOKEN})
+                              headers={"x-atrm-token": TOKEN})
 
 
 async def run(client, thread, message=None, resume=None, run_id="r1", **extra):
@@ -69,7 +69,7 @@ async def test_a_task_streams_text_tool_calls_results_and_state(project, monkeyp
         assert state["session"] == "ui-thread-1" and state["outside_content"] is None and state["private_data"] is True
         assert state["usage"]["steps"] == 2 and state["usage"]["cost"] is None
         assert state["tools"]["c1"] == {"note": "", "outside": False, "failed": False, "subagent": None}
-        assert (project / ".anton/sessions/ui-thread-1.json").exists()
+        assert (project / ".atrm/sessions/ui-thread-1.json").exists()
 
         info = (await client.get("/api/info", params={"thread": "thread-1"})).json()
         assert info["model"] == "m" and info["session"] == "ui-thread-1"
@@ -92,7 +92,7 @@ async def test_an_action_pauses_for_approval_and_resumes_with_the_answer(project
         # to be the call's result.
         assert events[-1]["outcome"]["type"] == "interrupt" and interrupt["reason"] == "approval"
         assert "toolCallId" not in interrupt and interrupt["metadata"]["tool_call_id"] == "w1"
-        assert interrupt["message"] == "Son of Anton wants to run write_file."
+        assert interrupt["message"] == "ATRM wants to run write_file."
         assert interrupt["metadata"]["tool"] == "write_file" and interrupt["metadata"]["arguments"]["path"] == "briefs/today.md"
         assert interrupt["responseSchema"]["required"] == ["approved"]
         assert not (project / "workspace/briefs/today.md").exists()         # nothing happens until the answer
@@ -177,15 +177,15 @@ async def test_only_the_served_page_can_talk_to_the_server(project, monkeypatch)
     body = {"threadId": "t", "runId": "r", "messages": [{"id": "u", "role": "user", "content": "hi"}]}
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://127.0.0.1:8765") as client:
         assert (await client.post("/agent", json=body)).status_code == 403                       # no token
-        assert (await client.post("/agent", json=body, headers={"x-soa-token": "guess"})).status_code == 403
-        cross = {"x-soa-token": TOKEN, "origin": "https://evil.example"}
+        assert (await client.post("/agent", json=body, headers={"x-atrm-token": "guess"})).status_code == 403
+        cross = {"x-atrm-token": TOKEN, "origin": "https://evil.example"}
         assert (await client.post("/agent", json=body, headers=cross)).status_code == 403        # another site, even with it
         assert (await client.get("/api/info")).status_code == 403
-        same = {"x-soa-token": TOKEN, "origin": "http://127.0.0.1:8765"}
+        same = {"x-atrm-token": TOKEN, "origin": "http://127.0.0.1:8765"}
         assert (await client.post("/agent", json=body, headers=same)).status_code == 200
         assert (await client.get("/assets/../server.py")).status_code == 404
         page = await client.get("/")
-        assert page.status_code in (200, 503) and "__SOA_TOKEN__" not in page.text
+        assert page.status_code in (200, 503) and "__ATRM_TOKEN__" not in page.text
 
 
 async def test_errors_are_reported_in_the_stream(project, monkeypatch):  # noqa: F811
@@ -227,10 +227,10 @@ async def test_web_sessions_can_draw_results_and_the_page_loads_nothing_from_out
             assert "default-src 'self'" in policy and "img-src 'self' data: blob:" in policy and "connect-src 'self'" in policy
             assert page.headers["referrer-policy"] == "no-referrer"
 
-    (project / "anton.toml").write_text('model = "m"\npresent_results = false\n')
+    (project / "atrm.toml").write_text('model = "m"\npresent_results = false\n')
     plain = fake_client(response([text("ok")]))
     monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(plain))
-    config, base = cli.load_config(project / "anton.toml")
+    config, base = cli.load_config(project / "atrm.toml")
     async with http(create_app(config, base, token=TOKEN)) as client:
         await run(client, "t2", "hi")
         sent = plain.messages.create.await_args.kwargs
@@ -273,7 +273,7 @@ async def test_a_saved_conversation_is_replayed_listed_and_can_be_deleted(projec
     # A new server, as after a restart: the conversations are still there and one can be continued.
     again = fake_client(response([text("Still Thursday.")]))
     monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(again))
-    config, base = cli.load_config(project / "anton.toml")
+    config, base = cli.load_config(project / "atrm.toml")
     async with http(create_app(config, base, token=TOKEN)) as client:
         assert len((await connect(client, "one"))[1]["messages"]) == 4
         await run(client, "one", "Are you sure?")
@@ -286,12 +286,12 @@ async def test_a_saved_conversation_is_replayed_listed_and_can_be_deleted(projec
         assert (await client.patch("/api/conversations/two", json={"pinned": True})).json() == {"thread": "two", "pinned": True}
         named = {c["thread"]: (c["title"], c["pinned"]) for c in (await client.get("/api/conversations")).json()["conversations"]}
         assert named["one"] == ("Renewal prep", False) and named["two"][1] is True
-        assert json.loads((project / ".anton/conversations.json").read_text()) == {"one": {"title": "Renewal prep"}, "two": {"pinned": True}}
+        assert json.loads((project / ".atrm/conversations.json").read_text()) == {"one": {"title": "Renewal prep"}, "two": {"pinned": True}}
         assert (await client.patch("/api/conversations/one", json={"title": ""})).json() == {"thread": "one"}   # back to what was asked
         assert (await client.patch("/api/conversations/nope", json={"pinned": True})).status_code == 404
-        assert (await client.patch("/api/conversations/two", json={"pinned": True}, headers={"x-soa-token": "wrong"})).status_code == 403
+        assert (await client.patch("/api/conversations/two", json={"pinned": True}, headers={"x-atrm-token": "wrong"})).status_code == 403
         assert (await client.delete("/api/conversations/one")).json() == {"removed": True}
-        assert not (project / ".anton/sessions/ui-one.json").exists()
+        assert not (project / ".atrm/sessions/ui-one.json").exists()
         assert [c["thread"] for c in (await client.get("/api/conversations")).json()["conversations"]] == ["two"]
         assert (await client.delete("/api/conversations/one")).json() == {"removed": False}
         assert kinds(await connect(client, "one")) == ["RUN_STARTED", "STATE_SNAPSHOT", "RUN_FINISHED"]
@@ -365,7 +365,7 @@ async def test_stop_ends_the_work_on_the_server_and_the_conversation_carries_on(
         assert seen == {"started": 2, "cancelled": 2, "finished": 0, "blocking": True}             # both calls were cut off, not left to finish
         assert events[-1]["type"] == "RUN_FINISHED" and events[-1]["result"] == {"status": "stopped"}
         assert (await client.post("/api/conversations/t/stop")).json() == {"stopped": False}
-        assert (await client.post("/api/conversations/t/stop", headers={"x-soa-token": "wrong"})).status_code == 403
+        assert (await client.post("/api/conversations/t/stop", headers={"x-atrm-token": "wrong"})).status_code == 403
 
         # What was asked is kept, and the next message is answered as usual.
         seen["blocking"] = False
@@ -404,7 +404,7 @@ async def test_a_task_stopped_before_its_first_reply_is_still_in_the_conversatio
         state["slow"] = False
         again = await run(client, "t", "When is the call?", run_id="r2")
         assert [e["delta"] for e in again if e["type"] == "TEXT_MESSAGE_CONTENT"] == ["Thursday at 3pm."]
-    saved = json.loads((project / ".anton/sessions/ui-t.json").read_text())["messages"]
+    saved = json.loads((project / ".atrm/sessions/ui-t.json").read_text())["messages"]
     assert [m["role"] for m in saved] == ["user", "assistant", "user", "assistant"]                # a complete history, turn by turn
     assert saved[1]["content"][0]["text"].startswith("Stopped before this was finished.")
 

@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from son_of_anton.tools import Registry, encode_result, local_tools
+from atrm.tools import Registry, encode_result, local_tools
 
 
 @pytest.fixture

@@ -1,4 +1,4 @@
-// What Son of Anton sends back for a tool call, taken apart for display.
+// What ATRM sends back for a tool call, taken apart for display.
 
 export type Parsed = {
   outside: boolean; // came from outside the user's control

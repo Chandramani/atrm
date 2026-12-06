@@ -9,7 +9,7 @@ import { applyTheme } from "./theme";
 
 // Light unless dark was chosen in Settings.
 let chosen: string | null = null;
-try { chosen = window.localStorage.getItem("son-of-anton-theme"); } catch { /* storage may be unavailable */ }
+try { chosen = (window.localStorage.getItem("atrm-theme") ?? window.localStorage.getItem("son-of-anton-theme")); } catch { /* storage may be unavailable */ }
 applyTheme(chosen === "dark");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

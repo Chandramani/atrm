@@ -1,6 +1,6 @@
 # Meeting review cases and scoring
 
-This suite extends Son of Anton’s evaluation harness without changing the frozen injection protocols. Live execution requires an explicit flag, a budget and a new output directory; importing is inert. Importing the modules never loads credentials or connects a service. Live results, if authorized, are saved separately under the ignored workspace directory.
+This suite extends ATRM’s evaluation harness without changing the frozen injection protocols. Live execution requires an explicit flag, a budget and a new output directory; importing is inert. Importing the modules never loads credentials or connects a service. Live results, if authorized, are saved separately under the ignored workspace directory.
 
 ## Inventory
 

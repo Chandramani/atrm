@@ -6,10 +6,10 @@ Web research, MCP servers, and Gmail, Calendar and Drive.
 
 ## Web research
 
-Son of Anton can answer a question from the public web with `web_research`. He does not browse himself. He hands one self-contained question to a separate model call that has web search and nothing else: none of your files, mail or memory, and no other tools. It searches, reads, and returns a report with its sources.
+ATRM can answer a question from the public web with `web_research`. He does not browse himself. He hands one self-contained question to a separate model call that has web search and nothing else: none of your files, mail or memory, and no other tools. It searches, reads, and returns a report with its sources.
 
 ```text
-$ soa run "Who merged with Highspot in 2026, and when was it announced? Give sources."
+$ atrm run "Who merged with Highspot in 2026, and when was it announced? Give sources."
   → web_research(question=Who acquired or merged with Highspot (sales enabl…)
     ✓ 3,467 chars · outside content
 2 steps · 66,131 tokens in (3,742 from cache) · 2,589 out · $0.154
@@ -24,9 +24,9 @@ A question typically costs two to three cents: the pages are read by a small mod
 
 ## Connect sources and actions through MCP
 
-Add a server in the web interface's Connections panel, or by hand: each `[mcp_servers.<name>]` block in `anton.toml` adds one server. Its tools appear to the agent as `<name>__<tool>`.
+Add a server in the web interface's Connections panel, or by hand: each `[mcp_servers.<name>]` block in `atrm.toml` adds one server. Its tools appear to the agent as `<name>__<tool>`.
 
-To try the credential-free example, run Son of Anton from the cloned repository (where `examples/notes_server.py` is) and enable:
+To try the credential-free example, run ATRM from the cloned repository (where `examples/notes_server.py` is) and enable:
 
 ```toml
 [mcp_servers.notes]
@@ -38,8 +38,8 @@ local_only = true
 ```
 
 ```sh
-anton doctor
-anton run "Create a note called priorities with three questions for planning my week"
+atrm doctor
+atrm run "Create a note called priorities with three questions for planning my week"
 ```
 
 `notes__list_notes` only reads, so it never asks; `notes__add_note` asks first.
@@ -59,7 +59,7 @@ headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
 ```
 
 - **Secrets.** `${NAME}` is filled from `.env` or your shell, and a server whose variable is missing is not started. A local server receives only `PATH`, `HOME` and what its `env` table lists.
-- **Where servers run.** Local servers start in the folder that holds `anton.toml`, so relative paths in `args` resolve from there. Their log output goes to `.anton/logs/mcp-<name>.log`.
+- **Where servers run.** Local servers start in the folder that holds `atrm.toml`, so relative paths in `args` resolve from there. Their log output goes to `.atrm/logs/mcp-<name>.log`.
 - **Failures.** A server that cannot start or be reached is reported and skipped. The run continues with the rest, and the agent is told which sources are missing.
 - **Remote servers** use Streamable HTTP, with fixed headers or OAuth sign-in.
 
@@ -75,28 +75,28 @@ auth = "oauth"
 ```
 
 ```sh
-anton login hosted     # opens your browser; sign in and approve
-anton doctor           # shows the server connected, with its tool count
-anton logout hosted    # removes the stored sign-in
+atrm login hosted     # opens your browser; sign in and approve
+atrm doctor           # shows the server connected, with its tool count
+atrm logout hosted    # removes the stored sign-in
 ```
 
-`anton login` discovers the server's authorization server, registers Son of Anton as a client, and runs the authorization-code flow with PKCE. Your browser is sent back to a listener on `127.0.0.1`, which is only open while you sign in.
+`atrm login` discovers the server's authorization server, registers ATRM as a client, and runs the authorization-code flow with PKCE. Your browser is sent back to a listener on `127.0.0.1`, which is only open while you sign in.
 
-- **Where tokens live.** In your system keychain: the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. Nothing is written to the project folder. On a machine with no keychain, set `token_store = "file"` in `anton.toml` to use an owner-only file under `.anton/`.
+- **Where tokens live.** In your system keychain: the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. Nothing is written to the project folder. On a machine with no keychain, set `token_store = "file"` in `atrm.toml` to use an owner-only file under `.atrm/`.
 - **Renewal.** An expired access token is renewed with its refresh token, with no browser, so scheduled runs keep working.
-- **Unattended runs never open a browser.** If a server needs a fresh sign-in, it is skipped with the message to run `anton login <name>`, like any other server that cannot be reached.
+- **Unattended runs never open a browser.** If a server needs a fresh sign-in, it is skipped with the message to run `atrm login <name>`, like any other server that cannot be reached.
 - **Options.** `scope = "read write"` asks for specific scopes. `oauth_port` changes the local port for the redirect (8976 by default); sign in again after changing it, since the server registered the old address.
 
-Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls Son of Anton makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
+Review an MCP program before enabling it: a local server runs with your operating system permissions. Approval governs the calls ATRM makes, not what a server does internally. A server's own read-only hints never grant permission; only your allowlist does.
 
 ## Google: reads and approved Calendar/Drive actions
 
-Son of Anton reads Gmail, Google Calendar and Google Drive by default. You can opt in to Calendar and Drive writes. Gmail stays read-only.
+ATRM reads Gmail, Google Calendar and Google Drive by default. You can opt in to Calendar and Drive writes. Gmail stays read-only.
 
 ```sh
-anton login google
-anton run "What meetings do I have tomorrow, and is there any unread mail from the people in them?"
-anton run "Find the latest pricing deck in Drive and summarise what changed" 
+atrm login google
+atrm run "What meetings do I have tomorrow, and is there any unread mail from the people in them?"
+atrm run "Find the latest pricing deck in Drive and summarise what changed"
 ```
 
 | Tool | What it reads |
@@ -122,7 +122,7 @@ write_services = ["calendar", "drive"]
 ```
 
 ```sh
-soa login google
+atrm login google
 ```
 
 Calendar adds `calendar.events`; Drive adds `drive.file`, rather than unrestricted Drive
@@ -146,7 +146,7 @@ use them. Drive writes are limited to files created or explicitly made accessibl
 OAuth app by Google; general read permission does not grant general write access. Native
 Google Docs/Sheets/Slides editing and file sharing are not included in this first version.
 
-Action IDs and outcomes are stored in `.anton/google-actions.sqlite` (private local state).
+Action IDs and outcomes are stored in `.atrm/google-actions.sqlite` (private local state).
 Reuse an action ID after an error. Creates persist their resource identity before sending;
 a later invocation looks up that resource after an uncertain outcome. A missing resource
 requires review rather than a blind retry. Uncertain edits/cancellations are not replayed.
@@ -170,7 +170,7 @@ Google requires you to use your own OAuth client, so the access is to your proje
 2. Under **APIs & Services → Library**, enable the **Gmail API**, the **Google Calendar API** and the **Google Drive API**.
 3. Under **APIs & Services → OAuth consent screen**, set the app up. Choose **Internal** if this is a Google Workspace account you administer; otherwise choose **External** and add your own address as a test user.
 4. Under **APIs & Services → Credentials**, create an **OAuth client ID** of type **Desktop app**, and download its JSON file.
-5. In the web interface, open **Connections → Connect Google**, choose the file, tick the services you want and press **Save and sign in**. That is all; steps 5 and 6 below are the same thing from the command line: save the file next to `anton.toml` as `google_client.json`, and add to `anton.toml`:
+5. In the web interface, open **Connections → Connect Google**, choose the file, tick the services you want and press **Save and sign in**. That is all; steps 5 and 6 below are the same thing from the command line: save the file next to `atrm.toml` as `google_client.json`, and add to `atrm.toml`:
 
    ```toml
    [google]
@@ -181,13 +181,13 @@ Google requires you to use your own OAuth client, so the access is to your proje
 6. Sign in. Your browser opens Google's consent page. The default configuration requests read access; opted-in writes add their corresponding permissions:
 
    ```sh
-   anton login google
-   anton doctor          # shows: ok   google     signed in, read-only: gmail, calendar, drive
+   atrm login google
+   atrm doctor          # shows: ok   google     signed in, read-only: gmail, calendar, drive
    ```
 
-- **Where the sign-in lives.** The tokens go in your system keychain and are renewed without a browser. `anton logout google` revokes the access at Google and removes them.
+- **Where the sign-in lives.** The tokens go in your system keychain and are renewed without a browser. `atrm logout google` revokes the access at Google and removes them.
 - **Seven-day expiry in testing.** For an External app left in "Testing", Google expires the sign-in after seven days. Publish the app (it stays unverified, which is fine for your own use) or use Internal to avoid signing in weekly.
 - **Unattended runs never open a browser.** If the sign-in has lapsed, the run continues without Google and says so.
 - **Fewer services.** Unticking a permission on Google's page, or leaving a service out of `services`, simply leaves those tools out.
 
-What Son of Anton reads from Google is sent to the model, like any other tool result. Mail and documents can contain text written to steer an AI. Everything read from Google is marked as outside content, and once any has been read the tools you allowlisted ask again. See [Outside content and prompt injection](safety.md#outside-content-and-prompt-injection).
+What ATRM reads from Google is sent to the model, like any other tool result. Mail and documents can contain text written to steer an AI. Everything read from Google is marked as outside content, and once any has been read the tools you allowlisted ask again. See [Outside content and prompt injection](safety.md#outside-content-and-prompt-injection).

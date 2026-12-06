@@ -221,7 +221,7 @@ def read_text(path):
         try:
             from pypdf import PdfReader
         except ImportError:
-            raise ValueError("Reading PDFs needs pypdf: pip install 'son-of-anton[pdf]'") from None
+            raise ValueError("Reading PDFs needs pypdf: pip install 'atrm[pdf]'") from None
         pages = PdfReader(str(path)).pages
         return "\n".join(f"[page {n}]\n{page.extract_text() or ''}" for n, page in enumerate(pages, 1))
     return path.read_text(errors="replace")

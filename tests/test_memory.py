@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from son_of_anton.memory import MemoryStore, memory_tools
-from son_of_anton.tools import Registry
+from atrm.memory import MemoryStore, memory_tools
+from atrm.tools import Registry
 
 
 def test_remember_adds_updates_or_skips_and_keeps_history(tmp_path):

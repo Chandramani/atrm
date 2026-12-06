@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "son-of-anton"
+name = "atrm"
 version = "0.21.0"
-description = "An LLM-powered personal agent with MCP, skills, and human-controlled actions"
+description = "ATRM — Assistant to the Regional Manager: a personal agent with MCP, skills, and human-controlled actions"
 requires-python = ">=3.11"
 dependencies = ["anthropic>=2.14,<3", "mcp>=2.3,<3", "jsonschema>=4.23,<5", "PyYAML>=6,<7", "keyring>=25,<27", "httpx2>=2,<3"]
 
@@ -15,8 +15,9 @@ ui = ["ag-ui-protocol>=1,<2", "starlette>=0.48,<2", "uvicorn>=0.31,<1", "tomlkit
 dev = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2", "ruff>=0.9,<1", "pypdf>=5,<8", "ag-ui-protocol>=1,<2", "tomlkit>=0.13,<1"]
 
 [project.scripts]
-anton = "son_of_anton.cli:main"
-soa = "son_of_anton.cli:main"
+atrm = "atrm.cli:main"
+anton = "atrm.cli:main"
+soa = "atrm.cli:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -27,3 +28,7 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "BLE"]
+
+[tool.hatch.build]
+# The web build is ignored by Git but belongs in a wheel when it has been built.
+artifacts = ["src/atrm/web/**"]

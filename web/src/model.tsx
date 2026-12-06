@@ -52,7 +52,7 @@ export function Model({ status, call, onChange }: {
   return (
     <section>
       <h3>Model</h3>
-      <div className="soa-form soa-form-plain">
+      <div className="atrm-form atrm-form-plain">
         <label>
           Provider
           <select value={provider} onChange={(e) => pick(e.target.value)}>
@@ -61,8 +61,8 @@ export function Model({ status, call, onChange }: {
         </label>
         <label>
           Model
-          <input value={model} list="soa-models" spellCheck={false} onChange={(e) => setModel(e.target.value)} />
-          <datalist id="soa-models">{(KNOWN[provider] ?? []).map((name) => <option key={name} value={name} />)}</datalist>
+          <input value={model} list="atrm-models" spellCheck={false} onChange={(e) => setModel(e.target.value)} />
+          <datalist id="atrm-models">{(KNOWN[provider] ?? []).map((name) => <option key={name} value={name} />)}</datalist>
         </label>
         <label>
           {entry?.name} API key
@@ -71,15 +71,15 @@ export function Model({ status, call, onChange }: {
                  onChange={(e) => setKey(e.target.value)} />
           <span>Kept in the private .env file on this machine, as {entry?.key}.</span>
         </label>
-        <div className="soa-buttons">
-          <button className="soa-button soa-primary" disabled={working || !changed || !model.trim() || (!entry?.has_key && !key.trim())}
+        <div className="atrm-buttons">
+          <button className="atrm-button atrm-primary" disabled={working || !changed || !model.trim() || (!entry?.has_key && !key.trim())}
                   onClick={() => void save()}>Save</button>
         </div>
       </div>
       {status.prices_are_for ? (
-        <div className="soa-muted">No cost is shown for this model: the prices in anton.toml are those of {status.prices_are_for}.</div>
+        <div className="atrm-muted">No cost is shown for this model: the prices in atrm.toml are those of {status.prices_are_for}.</div>
       ) : null}
-      {message ? <div className={message.bad ? "soa-warning-line" : "soa-conn-message"}>{message.text}</div> : null}
+      {message ? <div className={message.bad ? "atrm-warning-line" : "atrm-conn-message"}>{message.text}</div> : null}
     </section>
   );
 }

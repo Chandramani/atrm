@@ -1,6 +1,6 @@
 import pytest
 
-from son_of_anton.skills import load_skills
+from atrm.skills import load_skills
 
 
 def add(folder, name, body="Read notes first.", description="Prepare a brief"):
@@ -35,10 +35,10 @@ async def test_skills_are_listed_added_changed_and_removed_from_the_web_interfac
     from test_cli import Client
     from test_server import TOKEN, http, run
 
-    from son_of_anton import cli
-    from son_of_anton.server import create_app
+    from atrm import cli
+    from atrm.server import create_app
 
-    path = tmp_path / "anton.toml"
+    path = tmp_path / "atrm.toml"
     path.write_text('model = "m"\n')
     model = fake_client(repeat=response([text("ok")]))
     monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(model))
@@ -72,4 +72,4 @@ async def test_skills_are_listed_added_changed_and_removed_from_the_web_interfac
         assert restored["builtin"] and restored["instructions"].startswith("1. ")
         assert (await client.delete("/api/skills/daily-brief")).status_code == 400                # a built-in skill stays
         assert (await client.delete("/api/skills/meeting-prep")).status_code == 200 and not (tmp_path / "skills/meeting-prep").exists()
-        assert (await client.post("/api/skills", json=prep, headers={"x-soa-token": "wrong"})).status_code == 403
+        assert (await client.post("/api/skills", json=prep, headers={"x-atrm-token": "wrong"})).status_code == 403

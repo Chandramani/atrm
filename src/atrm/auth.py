@@ -7,7 +7,6 @@ import sys
 import time
 import webbrowser
 from contextlib import suppress
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from mcp.client.auth import OAuthClientProvider
@@ -18,7 +17,9 @@ from mcp.shared.auth import (
     OAuthToken,
 )
 
-SERVICE = "son-of-anton"
+from .paths import state_dir
+
+SERVICE = "son-of-anton"  # Stable keychain namespace; preserve existing sign-ins.
 DEFAULT_PORT = 8976
 DONE_PAGE = ("<html><body style='font-family:sans-serif;margin:3em'><h2>{}</h2>"
              "<p>You can close this tab and return to the terminal.</p></body></html>")
@@ -43,14 +44,14 @@ class Keychain:
             return self.keyring.get_password(SERVICE, key)
         except self.error as exc:
             raise LoginRequired(f"the system keychain is not available ({exc}). Set "
-                                'token_store = "file" in anton.toml to use a private file.') from None
+                                'token_store = "file" in atrm.toml to use a private file.') from None
 
     def set(self, key, value):
         try:
             self.keyring.set_password(SERVICE, key, value)
         except self.error as exc:
             raise LoginRequired(f"the system keychain is not available ({exc}). Set "
-                                'token_store = "file" in anton.toml to use a private file.') from None
+                                'token_store = "file" in atrm.toml to use a private file.') from None
 
     def delete(self, key):
         with suppress(self.error):
@@ -61,7 +62,7 @@ class PrivateFile:
     """Secrets in one owner-only file, for machines with no keychain."""
 
     def __init__(self, base):
-        self.path = Path(base) / ".anton" / "tokens.json"
+        self.path = state_dir(base) / "tokens.json"
 
     def _read(self):
         return json.loads(self.path.read_text()) if self.path.exists() else {}
@@ -153,7 +154,7 @@ async def wait_for_callback(port, timeout=300):
             query = parse_qs(urlsplit(request[1]).query) if len(request) > 1 else {}
             first = lambda name: (query.get(name) or [None])[0]  # noqa: E731
             if first("code") or first("error"):
-                page = DONE_PAGE.format("Sign-in failed" if first("error") else "Signed in to Son of Anton")
+                page = DONE_PAGE.format("Sign-in failed" if first("error") else "Signed in to ATRM")
                 if not result.done():
                     if first("error"):
                         detail = first("error_description") or first("error")
@@ -185,12 +186,12 @@ async def wait_for_callback(port, timeout=300):
 def oauth_provider(name, config, base, interactive=False, token_store="keychain",
                    open_browser=None, say=None):
     """The httpx auth object for one server. Refreshing tokens needs nobody; a first sign-in
-    needs a browser, which only `anton login` provides."""
+    needs a browser, which only `atrm login` provides."""
     say = say or (lambda text: print(text, file=sys.stderr))
     port = int(config.get("oauth_port", DEFAULT_PORT))
     store = TokenStore(secret_store(token_store, base), name, config["url"])
     metadata = OAuthClientMetadata(
-        client_name="Son of Anton",
+        client_name="ATRM",
         redirect_uris=[f"http://127.0.0.1:{port}/callback"],
         grant_types=["authorization_code", "refresh_token"],
         response_types=["code"],
@@ -201,7 +202,7 @@ def oauth_provider(name, config, base, interactive=False, token_store="keychain"
 
     async def redirect(url):
         if not interactive:
-            raise LoginRequired(f"not signed in. Run `anton login {name}` once in a terminal.")
+            raise LoginRequired(f"not signed in. Run `atrm login {name}` once in a terminal.")
         # Start listening before the browser opens, so a fast redirect is never missed.
         listener["task"] = asyncio.create_task(wait_for_callback(port))
         await asyncio.sleep(0)

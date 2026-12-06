@@ -1,7 +1,7 @@
-"""Adding and removing MCP servers in anton.toml, for the web interface.
+"""Adding and removing MCP servers in atrm.toml, for the web interface.
 
 The file is edited in place with its comments and layout kept. A token typed into the interface
-is never written to anton.toml: it goes into the private .env file beside it, and the settings
+is never written to atrm.toml: it goes into the private .env file beside it, and the settings
 refer to it by name.
 """
 
@@ -21,7 +21,7 @@ class SettingsError(ValueError):
 def clean(name, given):
     """A connection's settings as they will be saved, from what the interface sent.
 
-    Returns (block, token): the block for anton.toml, and a token to keep in .env, if any.
+    Returns (block, token): the block for atrm.toml, and a token to keep in .env, if any.
     """
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise SettingsError("A connection's name may use letters, digits, - and _ only, up to 40 characters.")
@@ -71,7 +71,7 @@ def clean(name, given):
 
 
 def save_server(path, name, block):
-    """Add a connection to anton.toml, or replace the one with that name."""
+    """Add a connection to atrm.toml, or replace the one with that name."""
     import tomlkit
 
     document = tomlkit.parse(Path(path).read_text())
@@ -92,7 +92,7 @@ def save_server(path, name, block):
 
 
 def remove_server(path, name):
-    """Take a connection out of anton.toml. Returns whether it was there."""
+    """Take a connection out of atrm.toml. Returns whether it was there."""
     import tomlkit
 
     document = tomlkit.parse(Path(path).read_text())
@@ -201,7 +201,7 @@ def save_google_writes(path, services):
 
 
 def save_model(path, provider, model):
-    """Change the provider and the model in anton.toml. The prices there were entered for the
+    """Change the provider and the model in atrm.toml. The prices there were entered for the
     model in use before, so they are marked as that model's and not applied to another."""
     import tomlkit
 

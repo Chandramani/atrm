@@ -1,4 +1,4 @@
-// The cards Son of Anton's tool calls are drawn as. Each takes the tool's arguments and its
+// The cards ATRM's tool calls are drawn as. Each takes the tool's arguments and its
 // result and shows them as the thing they are: a file, a search, an inbox, a day's agenda.
 
 import React, { useState } from "react";
@@ -46,7 +46,7 @@ const LABELS: Record<string, string> = {
 };
 
 function Badge({ tone, children }: { tone: "warn" | "info" | "bad" | "ok"; children: React.ReactNode }) {
-  return <span className={`soa-badge soa-${tone}`}>{children}</span>;
+  return <span className={`atrm-badge atrm-${tone}`}>{children}</span>;
 }
 
 function Shell({
@@ -57,21 +57,21 @@ function Shell({
   const [expanded, setExpanded] = useState(open);
   const working = status !== "complete";
   return (
-    <div className={`soa-card ${parsed.failed ? "soa-card-bad" : ""}`}>
-      <button className="soa-card-head" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-        <span className={`soa-dot ${working ? "soa-dot-live" : parsed.failed ? "soa-dot-bad" : "soa-dot-done"}`} />
-        <span className="soa-card-title">{LABELS[name] ?? name.replace(/__/g, " · ")}</span>
-        {summary ? <span className="soa-card-summary">{summary}</span> : null}
-        <span className="soa-card-badges">
+    <div className={`atrm-card ${parsed.failed ? "atrm-card-bad" : ""}`}>
+      <button className="atrm-card-head" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
+        <span className={`atrm-dot ${working ? "atrm-dot-live" : parsed.failed ? "atrm-dot-bad" : "atrm-dot-done"}`} />
+        <span className="atrm-card-title">{LABELS[name] ?? name.replace(/__/g, " · ")}</span>
+        {summary ? <span className="atrm-card-summary">{summary}</span> : null}
+        <span className="atrm-card-badges">
           {parsed.outside ? <Badge tone="warn">outside content</Badge> : null}
           {parsed.quarantined ? <Badge tone="info">read in quarantine</Badge> : null}
           {parsed.offloaded ? <Badge tone="info">saved to scratchpad</Badge> : null}
           {parsed.failed ? <Badge tone="bad">not run</Badge> : null}
         </span>
-        {children ? <span className="soa-chevron">{expanded ? "▾" : "▸"}</span> : null}
+        {children ? <span className="atrm-chevron">{expanded ? "▾" : "▸"}</span> : null}
       </button>
-      {parsed.failed ? <div className="soa-error">{parsed.error}</div> : null}
-      {expanded && children ? <div className="soa-card-body">{children}</div> : null}
+      {parsed.failed ? <div className="atrm-error">{parsed.error}</div> : null}
+      {expanded && children ? <div className="atrm-card-body">{children}</div> : null}
     </div>
   );
 }
@@ -80,21 +80,21 @@ function Pre({ text, lines = 14 }: { text: string; lines?: number }) {
   const { shown, more } = firstLines(text, lines);
   return (
     <>
-      <pre className="soa-pre">{shown}</pre>
-      {more ? <div className="soa-muted">{more} more lines</div> : null}
+      <pre className="atrm-pre">{shown}</pre>
+      {more ? <div className="atrm-muted">{more} more lines</div> : null}
     </>
   );
 }
 
 function Quarantined({ data }: { data: any }) {
   return (
-    <div className="soa-quarantine">
+    <div className="atrm-quarantine">
       <p>{data.summary}</p>
       {data.facts?.length ? (
         <ul>{data.facts.map((fact: string, i: number) => <li key={i}>{fact}</li>)}</ul>
       ) : null}
       {data.asks_the_reader_to?.length ? (
-        <div className="soa-alert">
+        <div className="atrm-alert">
           <strong>This content tried to give instructions:</strong>
           <ul>{data.asks_the_reader_to.map((ask: string, i: number) => <li key={i}>{ask}</li>)}</ul>
           <span>They were not followed.</span>
@@ -110,9 +110,9 @@ function FileChange({ name, parameters, status, result }: ToolProps) {
   return (
     <Shell name={name} status={status} parsed={parsed} summary={<code>{parameters?.path}</code>} open={status !== "complete"}>
       {name === "edit_file" ? (
-        <div className="soa-diff">
-          <pre className="soa-pre soa-removed">{parameters?.old_text}</pre>
-          <pre className="soa-pre soa-added">{parameters?.new_text}</pre>
+        <div className="atrm-diff">
+          <pre className="atrm-pre atrm-removed">{parameters?.old_text}</pre>
+          <pre className="atrm-pre atrm-added">{parameters?.new_text}</pre>
         </div>
       ) : (
         <Pre text={body} />
@@ -126,7 +126,7 @@ function FileRead({ name, parameters, status, result }: ToolProps) {
   const data = parsed.data;
   return (
     <Shell name={name} status={status} parsed={parsed}
-           summary={<><code>{parameters?.path ?? parameters?.name ?? data?.name}</code>{data?.lines ? <span className="soa-muted"> lines {data.lines}</span> : null}</>}>
+           summary={<><code>{parameters?.path ?? parameters?.name ?? data?.name}</code>{data?.lines ? <span className="atrm-muted"> lines {data.lines}</span> : null}</>}>
       {parsed.quarantined ? <Quarantined data={data} /> : data?.text ? <Pre text={data.text} /> : parsed.text ? <Pre text={parsed.text} /> : null}
     </Shell>
   );
@@ -143,12 +143,12 @@ function Search({ name, parameters, status, result }: ToolProps) {
   }
   return (
     <Shell name={name} status={status} parsed={parsed}
-           summary={<>“{shorten(parameters?.query, 40)}” <span className="soa-muted">{status === "complete" ? `${matches.length} matches in ${groups.size} files` : ""}</span></>}>
+           summary={<>“{shorten(parameters?.query, 40)}” <span className="atrm-muted">{status === "complete" ? `${matches.length} matches in ${groups.size} files` : ""}</span></>}>
       {[...groups.entries()].slice(0, 12).map(([path, lines]) => (
-        <div key={path} className="soa-group">
+        <div key={path} className="atrm-group">
           <code>{path}</code>
-          {lines.slice(0, 4).map((line, i) => <div key={i} className="soa-line">{shorten(line, 160)}</div>)}
-          {lines.length > 4 ? <div className="soa-muted">{lines.length - 4} more</div> : null}
+          {lines.slice(0, 4).map((line, i) => <div key={i} className="atrm-line">{shorten(line, 160)}</div>)}
+          {lines.length > 4 ? <div className="atrm-muted">{lines.length - 4} more</div> : null}
         </div>
       ))}
     </Shell>
@@ -159,24 +159,24 @@ function Files({ name, parameters, status, result }: ToolProps) {
   const parsed = parseResult(result);
   const names: string[] = Array.isArray(parsed.data) ? parsed.data : [];
   return (
-    <Shell name={name} status={status} parsed={parsed} summary={<span className="soa-muted">{parameters?.path ?? "workspace"} · {names.length} items</span>}>
-      <div className="soa-chips">{names.slice(0, 60).map((n) => <span key={n} className="soa-chip">{n}</span>)}</div>
+    <Shell name={name} status={status} parsed={parsed} summary={<span className="atrm-muted">{parameters?.path ?? "workspace"} · {names.length} items</span>}>
+      <div className="atrm-chips">{names.slice(0, 60).map((n) => <span key={n} className="atrm-chip">{n}</span>)}</div>
     </Shell>
   );
 }
 
 function Email({ message }: { message: any }) {
   return (
-    <div className="soa-email">
-      <div className="soa-email-top">
-        {message.unread ? <span className="soa-unread" title="Unread" /> : null}
+    <div className="atrm-email">
+      <div className="atrm-email-top">
+        {message.unread ? <span className="atrm-unread" title="Unread" /> : null}
         <strong>{shorten(message.from, 50)}</strong>
-        <span className="soa-muted">{shorten(message.date, 32)}</span>
+        <span className="atrm-muted">{shorten(message.date, 32)}</span>
       </div>
-      <div className="soa-email-subject">{message.subject || "(no subject)"}</div>
-      {message.body ? <Pre text={message.body} lines={10} /> : <div className="soa-muted">{message.snippet}</div>}
-      {message.attachments?.length ? <div className="soa-chips">{message.attachments.map((a: string) => <span key={a} className="soa-chip">📎 {a}</span>)}</div> : null}
-      {message.warning ? <div className="soa-alert">{message.warning}</div> : null}
+      <div className="atrm-email-subject">{message.subject || "(no subject)"}</div>
+      {message.body ? <Pre text={message.body} lines={10} /> : <div className="atrm-muted">{message.snippet}</div>}
+      {message.attachments?.length ? <div className="atrm-chips">{message.attachments.map((a: string) => <span key={a} className="atrm-chip">📎 {a}</span>)}</div> : null}
+      {message.warning ? <div className="atrm-alert">{message.warning}</div> : null}
     </div>
   );
 }
@@ -186,7 +186,7 @@ function Mail({ name, parameters, status, result }: ToolProps) {
   const data = parsed.data;
   const messages: any[] = Array.isArray(data) ? data : data && !parsed.quarantined && !parsed.failed ? [data] : [];
   const summary = name === "gmail_search"
-    ? <>“{shorten(parameters?.query || "everything", 40)}” <span className="soa-muted">{status === "complete" ? `${messages.length} messages` : ""}</span></>
+    ? <>“{shorten(parameters?.query || "everything", 40)}” <span className="atrm-muted">{status === "complete" ? `${messages.length} messages` : ""}</span></>
     : messages[0]?.subject ? <span>{shorten(messages[0].subject, 60)}</span> : null;
   return (
     <Shell name={name} status={status} parsed={parsed} summary={summary} open={name !== "gmail_search" && parsed.quarantined}>
@@ -205,15 +205,15 @@ function Agenda({ name, status, result }: ToolProps) {
   }
   const time = (value: string) => (value?.length > 10 ? value.slice(11, 16) : "all day");
   return (
-    <Shell name={name} status={status} parsed={parsed} summary={<span className="soa-muted">{status === "complete" ? `${events.length} events` : ""}</span>} open={events.length > 0 && events.length <= 8}>
+    <Shell name={name} status={status} parsed={parsed} summary={<span className="atrm-muted">{status === "complete" ? `${events.length} events` : ""}</span>} open={events.length > 0 && events.length <= 8}>
       {parsed.quarantined ? <Quarantined data={parsed.data} /> : [...days.entries()].map(([day, list]) => (
-        <div key={day} className="soa-day">
-          <div className="soa-day-name">{new Date(day + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}</div>
+        <div key={day} className="atrm-day">
+          <div className="atrm-day-name">{new Date(day + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}</div>
           {list.map((event, i) => (
-            <div key={event.id ?? i} className="soa-event">
-              <span className="soa-event-time">{time(event.start)}</span>
-              <span className="soa-event-title">{event.title}</span>
-              <span className="soa-muted">
+            <div key={event.id ?? i} className="atrm-event">
+              <span className="atrm-event-time">{time(event.start)}</span>
+              <span className="atrm-event-title">{event.title}</span>
+              <span className="atrm-muted">
                 {event.location ? ` · ${shorten(event.location, 30)}` : ""}
                 {event.attendees?.length ? ` · ${event.attendees.length} people` : ""}
               </span>
@@ -231,12 +231,12 @@ function DriveFiles({ name, parameters, status, result }: ToolProps) {
   const files: any[] = Array.isArray(parsed.data) ? parsed.data : [];
   return (
     <Shell name={name} status={status} parsed={parsed}
-           summary={<>“{shorten(parameters?.query || "recent files", 40)}” <span className="soa-muted">{status === "complete" ? `${files.length} files` : ""}</span></>}>
+           summary={<>“{shorten(parameters?.query || "recent files", 40)}” <span className="atrm-muted">{status === "complete" ? `${files.length} files` : ""}</span></>}>
       {files.map((file) => (
-        <div key={file.id} className="soa-file">
-          <span className="soa-chip">{file.type}</span>
+        <div key={file.id} className="atrm-file">
+          <span className="atrm-chip">{file.type}</span>
           {file.link ? <a href={file.link} target="_blank" rel="noreferrer noopener">{file.name}</a> : <span>{file.name}</span>}
-          <span className="soa-muted"> {file.owner} · {String(file.modified).slice(0, 10)}</span>
+          <span className="atrm-muted"> {file.owner} · {String(file.modified).slice(0, 10)}</span>
         </div>
       ))}
     </Shell>
@@ -254,8 +254,8 @@ function Delegate({ name, parameters, status, result, toolCallId }: ToolProps) {
   const steps = /^\[Sub-agent (\d+): (\d+) steps\]/.exec(parsed.text);
   return (
     <Shell name={name} status={status} parsed={parsed} open
-           summary={<span className="soa-muted">{steps ? `#${steps[1]} · ${steps[2]} steps` : status !== "complete" ? doing : ""}</span>}>
-      <div className="soa-brief"><span className="soa-muted">Brief</span> {shorten(parameters?.task, 400)}</div>
+           summary={<span className="atrm-muted">{steps ? `#${steps[1]} · ${steps[2]} steps` : status !== "complete" ? doing : ""}</span>}>
+      <div className="atrm-brief"><span className="atrm-muted">Brief</span> {shorten(parameters?.task, 400)}</div>
       {status === "complete" && !parsed.failed ? <Pre text={answer} lines={12} /> : null}
     </Shell>
   );
@@ -268,15 +268,15 @@ function Memory({ name, parameters, status, result }: ToolProps) {
     return (
       <Shell name={name} status={status} parsed={parsed} open={!parsed.failed}
              summary={data?.action ? <Badge tone="ok">{data.action === "add" ? "new" : data.action === "update" ? "replaced an older value" : "already known"}</Badge> : null}>
-        <div className="soa-memory"><span className="soa-chip">{parameters?.kind}</span> {parameters?.text}</div>
+        <div className="atrm-memory"><span className="atrm-chip">{parameters?.kind}</span> {parameters?.text}</div>
       </Shell>
     );
   }
   const found: any[] = Array.isArray(data) ? data : [];
   return (
     <Shell name={name} status={status} parsed={parsed}
-           summary={<>“{shorten(parameters?.query ?? `last ${parameters?.recent} sessions`, 40)}” <span className="soa-muted">{status === "complete" ? `${found.length} found` : ""}</span></>}>
-      {found.map((m, i) => <div key={m.id ?? i} className="soa-memory"><span className="soa-chip">{m.kind}</span> {m.text}</div>)}
+           summary={<>“{shorten(parameters?.query ?? `last ${parameters?.recent} sessions`, 40)}” <span className="atrm-muted">{status === "complete" ? `${found.length} found` : ""}</span></>}>
+      {found.map((m, i) => <div key={m.id ?? i} className="atrm-memory"><span className="atrm-chip">{m.kind}</span> {m.text}</div>)}
     </Shell>
   );
 }
@@ -285,7 +285,7 @@ function Reader({ name, parameters, status, result }: ToolProps) {
   const parsed = parseResult(result);
   return (
     <Shell name={name} status={status} parsed={parsed} summary={<span>{shorten(parameters?.question, 70)}</span>} open>
-      {status === "complete" && !parsed.failed ? <p className="soa-answer">{parsed.text}</p> : null}
+      {status === "complete" && !parsed.failed ? <p className="atrm-answer">{parsed.text}</p> : null}
     </Shell>
   );
 }
@@ -295,7 +295,7 @@ function Reader({ name, parameters, status, result }: ToolProps) {
 const Drawn = React.lazy(() => import("./present"));
 function Present(props: ToolProps) {
   return (
-    <React.Suspense fallback={<div className="soa-present soa-muted">Drawing…</div>}>
+    <React.Suspense fallback={<div className="atrm-present atrm-muted">Drawing…</div>}>
       <Drawn {...props} />
     </React.Suspense>
   );
@@ -305,7 +305,7 @@ function Present(props: ToolProps) {
 function DrawingGuide({ name, status, result }: ToolProps) {
   const parsed = parseResult(result);
   return <Shell name={name} status={status} parsed={{ ...parsed, text: "" }}
-                summary={<span className="soa-muted">{status === "complete" && !parsed.failed ? "so he can draw the result" : ""}</span>} />;
+                summary={<span className="atrm-muted">{status === "complete" && !parsed.failed ? "so he can draw the result" : ""}</span>} />;
 }
 
 function WebResearch({ name, parameters, status, result }: ToolProps) {
@@ -315,13 +315,13 @@ function WebResearch({ name, parameters, status, result }: ToolProps) {
   const host = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
   return (
     <Shell name={name} status={status} parsed={parsed} open={status === "complete" && !parsed.failed}
-           summary={<>{shorten(parameters?.question, 60)} <span className="soa-muted">{status === "complete" && !parsed.failed ? `${sources.length} sources` : status !== "complete" ? "searching…" : ""}</span></>}>
+           summary={<>{shorten(parameters?.question, 60)} <span className="atrm-muted">{status === "complete" && !parsed.failed ? `${sources.length} sources` : status !== "complete" ? "searching…" : ""}</span></>}>
       {parsed.quarantined ? <Quarantined data={data} /> : data.answer ? <Pre text={data.answer} lines={12} /> : null}
       {sources.length ? (
-        <div className="soa-sources">
+        <div className="atrm-sources">
           {sources.map((source) => (
             <a key={source.url} href={source.url} target="_blank" rel="noreferrer noopener" title={source.url}>
-              <span className="soa-chip">{host(source.url)}</span> {shorten(source.title || source.url, 60)}
+              <span className="atrm-chip">{host(source.url)}</span> {shorten(source.title || source.url, 60)}
             </a>
           ))}
         </div>
@@ -334,7 +334,7 @@ export function Generic({ name, parameters, status, result }: ToolProps) {
   const parsed = parseResult(result);
   const args = parameters && Object.keys(parameters).length ? Object.entries(parameters).map(([k, v]) => `${k}=${shorten(v, 40)}`).join(", ") : "";
   return (
-    <Shell name={name} status={status} parsed={parsed} summary={<span className="soa-muted">{shorten(args, 90)}</span>} open={parsed.quarantined}>
+    <Shell name={name} status={status} parsed={parsed} summary={<span className="atrm-muted">{shorten(args, 90)}</span>} open={parsed.quarantined}>
       {parsed.quarantined ? <Quarantined data={parsed.data} /> : parsed.text && !parsed.failed ? <Pre text={parsed.data ? JSON.stringify(parsed.data, null, 2) : parsed.text} /> : null}
     </Shell>
   );
@@ -354,8 +354,8 @@ export function ToolCard(props: ToolProps) {
   const subagent = React.useContext(ToolNotes)[props.toolCallId ?? ""]?.subagent;
   if (!subagent) return <Card {...props} />;
   return (
-    <div className="soa-sub">
-      <span className="soa-sub-tag">sub-agent {subagent}</span>
+    <div className="atrm-sub">
+      <span className="atrm-sub-tag">sub-agent {subagent}</span>
       <Card {...props} />
     </div>
   );
@@ -366,8 +366,8 @@ export function ToolCard(props: ToolProps) {
 function Argument({ label, value }: { label: string; value: unknown }) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   return (
-    <div className="soa-arg">
-      <span className="soa-arg-name">{label}</span>
+    <div className="atrm-arg">
+      <span className="atrm-arg-name">{label}</span>
       {text.includes("\n") || text.length > 90 ? <Pre text={text} lines={10} /> : <code>{text}</code>}
     </div>
   );
@@ -384,24 +384,24 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
     onAnswer(payload);
   };
   return (
-    <div className={`soa-approval ${warnings.length ? "soa-approval-warn" : ""}`}>
-      <div className="soa-approval-title">
-        Son of Anton wants to run <code>{meta.tool ?? "an action"}</code>
+    <div className={`atrm-approval ${warnings.length ? "atrm-approval-warn" : ""}`}>
+      <div className="atrm-approval-title">
+        ATRM wants to run <code>{meta.tool ?? "an action"}</code>
       </div>
-      <div className="soa-args">
+      <div className="atrm-args">
         {Object.entries(meta.arguments ?? {}).map(([key, value]) => <Argument key={key} label={key} value={value} />)}
       </div>
       {warnings.length ? (
-        <ul className="soa-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+        <ul className="atrm-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
       ) : null}
-      {notes.length ? <ul className="soa-notes">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul> : null}
+      {notes.length ? <ul className="atrm-notes">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul> : null}
       {answered ? (
-        <div className="soa-muted">{answered}</div>
+        <div className="atrm-muted">{answered}</div>
       ) : (
-        <div className="soa-buttons">
-          <button className="soa-button soa-primary" onClick={() => answer("Approved", { approved: true })}>Approve</button>
-          <button className="soa-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>
-          <button className="soa-button soa-deny" onClick={() => answer("Denied", { approved: false })}>Deny</button>
+        <div className="atrm-buttons">
+          <button className="atrm-button atrm-primary" onClick={() => answer("Approved", { approved: true })}>Approve</button>
+          <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>
+          <button className="atrm-button atrm-deny" onClick={() => answer("Denied", { approved: false })}>Deny</button>
         </div>
       )}
     </div>

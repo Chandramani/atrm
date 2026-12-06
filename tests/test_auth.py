@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from son_of_anton import auth, cli
-from son_of_anton.mcp import MCPConnections
-from son_of_anton.tools import Registry
+from atrm import auth, cli
+from atrm.mcp import MCPConnections
+from atrm.tools import Registry
 
 
 def free_port():
@@ -41,7 +41,7 @@ def oauth_server():
 
 @pytest.fixture
 def browser(monkeypatch):
-    """Stands in for the person's browser: visits the sign-in page, which redirects to Son of Anton."""
+    """Stands in for the person's browser: visits the sign-in page, which redirects to ATRM."""
     visited = []
 
     def open_url(url):
@@ -67,11 +67,11 @@ async def connect(config, base, interactive=False):
 
 async def test_sign_in_then_reuse_refresh_and_sign_out(oauth_server, browser, tmp_path, capsys):
     config = server_config(oauth_server)
-    tokens = tmp_path / ".anton" / "tokens.json"
+    tokens = tmp_path / ".atrm" / "tokens.json"
 
     # Without a sign-in, an unattended run skips the server and says what to do.
     connections, result = await connect(config, tmp_path)
-    assert result is None and "Run `anton login hosted` once" in connections.failed["hosted"]
+    assert result is None and "Run `atrm login hosted` once" in connections.failed["hosted"]
     assert browser == []
 
     # Signing in opens the browser once and stores tokens and the client registration.
@@ -103,34 +103,34 @@ async def test_sign_in_then_reuse_refresh_and_sign_out(oauth_server, browser, tm
     store.forget()
     assert json.loads(tokens.read_text()) == {}
     connections, result = await connect(config, tmp_path)
-    assert result is None and "anton login hosted" in connections.failed["hosted"]
+    assert result is None and "atrm login hosted" in connections.failed["hosted"]
 
 
 async def test_login_and_logout_commands(oauth_server, browser, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     port = free_port()
-    (tmp_path / "anton.toml").write_text(
+    (tmp_path / "atrm.toml").write_text(
         f'model = "m"\ntoken_store = "file"\n[mcp_servers.hosted]\ntransport = "http"\nurl = "{oauth_server}"\n'
         f'auth = "oauth"\noauth_port = {port}\n[mcp_servers.plain]\ntransport = "http"\nurl = "{oauth_server}"\n')
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
 
-    def anton(*argv):
+    def atrm(*argv):
         with pytest.raises(SystemExit) as done:
             cli.main(list(argv))
         return done.value.code
 
-    assert await asyncio.to_thread(anton, "doctor") == 1
+    assert await asyncio.to_thread(atrm, "doctor") == 1
     out = capsys.readouterr().out
-    assert "FAIL mcp hosted not connected: not signed in. Run `anton login hosted` once" in out
-    assert await asyncio.to_thread(anton, "login", "hosted") == 0
+    assert "FAIL mcp hosted not connected: not signed in. Run `atrm login hosted` once" in out
+    assert await asyncio.to_thread(atrm, "login", "hosted") == 0
     assert "Signed in to hosted: 1 tools available." in capsys.readouterr().out
-    assert await asyncio.to_thread(anton, "doctor") == 1          # "plain" has no sign-in configured
+    assert await asyncio.to_thread(atrm, "doctor") == 1          # "plain" has no sign-in configured
     assert "ok   mcp hosted 1 tools" in capsys.readouterr().out
-    assert await asyncio.to_thread(anton, "logout", "hosted") == 0
-    assert json.loads((tmp_path / ".anton/tokens.json").read_text()) == {}
-    assert await asyncio.to_thread(anton, "login", "plain") == 1
+    assert await asyncio.to_thread(atrm, "logout", "hosted") == 0
+    assert json.loads((tmp_path / ".atrm/tokens.json").read_text()) == {}
+    assert await asyncio.to_thread(atrm, "login", "plain") == 1
     assert 'plain does not use OAuth. Add auth = "oauth"' in capsys.readouterr().err
-    assert await asyncio.to_thread(anton, "login", "nope") == 1
+    assert await asyncio.to_thread(atrm, "login", "nope") == 1
     assert "No MCP server called 'nope'" in capsys.readouterr().err
 
 

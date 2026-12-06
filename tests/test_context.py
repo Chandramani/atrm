@@ -1,4 +1,4 @@
-from son_of_anton.context import (
+from atrm.context import (
     ContextBuilder,
     ResultGate,
     Scratchpad,
@@ -6,7 +6,7 @@ from son_of_anton.context import (
     scratch_tools,
     select_tools,
 )
-from son_of_anton.tools import Registry, Tool
+from atrm.tools import Registry, Tool
 
 
 def test_builder_fills_by_priority_keeps_layout_and_reports():
