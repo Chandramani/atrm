@@ -131,7 +131,7 @@ class GoogleClient:
         data = response.json() if response.content else {}
         if response.status_code != 200:
             detail = data.get("error_description") or data.get("error") or response.status_code
-            raise LoginRequired(f"Google did not issue a token ({detail}). Run `anton login google`.")
+            raise LoginRequired(f"Google did not issue a token ({detail}). Run `atrm login google`.")
         return data
 
     def _keep(self, data, refresh_token=None, scope=None):
@@ -169,7 +169,7 @@ class GoogleClient:
         data = await self._token_request({"grant_type": "authorization_code", "code": result.code,
                                           "code_verifier": verifier, "redirect_uri": redirect})
         if not data.get("refresh_token"):
-            raise LoginRequired("Google did not return a refresh token. Remove Son of Anton under "
+            raise LoginRequired("Google did not return a refresh token. Remove ATRM under "
                                 "'Third-party access' in your Google account, then sign in again.")
         self._keep(data)
         return self.services()
@@ -185,7 +185,7 @@ class GoogleClient:
     async def access_token(self):
         saved = self.saved()
         if not saved:
-            raise LoginRequired("not signed in to Google. Run `anton login google` once in a terminal.")
+            raise LoginRequired("not signed in to Google. Run `atrm login google` once in a terminal.")
         if saved["expires_at"] - self.clock() > 60:
             return saved["access_token"]
         data = await self._token_request({"grant_type": "refresh_token", "refresh_token": saved["refresh_token"]})
@@ -292,7 +292,7 @@ def gmail_tools(registry, google, scope=""):
 
     def within(identifier, known, what):
         if scope and identifier not in known:
-            raise GoogleError(f"this {what} is outside the mail Son of Anton may read (gmail_query). "
+            raise GoogleError(f"this {what} is outside the mail ATRM may read (gmail_query). "
                               "Find it with gmail_search first.")
 
     async def gmail_search(args):
@@ -436,7 +436,7 @@ def drive_tools(registry, google, folders=()):
 
     async def drive_read(args):
         if folders and args["file_id"] not in listed_ids:
-            raise GoogleError("this file is outside the folders Son of Anton may read (drive_folders). "
+            raise GoogleError("this file is outside the folders ATRM may read (drive_folders). "
                               "Find it with drive_search first.")
         meta = await google.get(f"{DRIVE}/files/{args['file_id']}", {
             "fields": "id,name,mimeType,size,modifiedTime", "supportsAllDrives": "true"})
@@ -456,7 +456,7 @@ def drive_tools(registry, google, folders=()):
 
                     from pypdf import PdfReader
                 except ImportError:
-                    raise GoogleError("reading PDFs needs pypdf: pip install 'son-of-anton[pdf]'") from None
+                    raise GoogleError("reading PDFs needs pypdf: pip install 'atrm[pdf]'") from None
                 text = "\n".join(f"[page {n}]\n{page.extract_text() or ''}"
                                  for n, page in enumerate(PdfReader(BytesIO(data)).pages, 1))
             elif kind.startswith("text/") or kind in ("application/json", "application/xml"):

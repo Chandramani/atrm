@@ -2,11 +2,11 @@ import json
 
 import httpx2
 import pytest
-from test_cli import anton, project  # noqa: F401 - project is a fixture
+from test_cli import atrm, project  # noqa: F401 - project is a fixture
 
-from son_of_anton import cli, providers
-from son_of_anton.agent import Agent
-from son_of_anton.providers import (
+from atrm import cli, providers
+from atrm.agent import Agent
+from atrm.providers import (
     ModelError,
     OpenAIClient,
     from_chat,
@@ -14,7 +14,7 @@ from son_of_anton.providers import (
     to_chat_tools,
     to_response_items,
 )
-from son_of_anton.tools import Registry, local_tools
+from atrm.tools import Registry, local_tools
 
 
 def chat(content=None, calls=(), finish="stop", tokens=(100, 20), cached=0):
@@ -181,27 +181,27 @@ def test_thinking_from_another_provider_is_left_out_of_what_openai_is_sent():
 
 
 def test_the_provider_is_chosen_in_the_settings(project, monkeypatch, capsys):  # noqa: F811
-    toml = project / "anton.toml"
+    toml = project / "atrm.toml"
     toml.write_text('provider = "openai"\nmodel = "gpt-test"\n')
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    assert anton(monkeypatch, "run", "hi") == 1
+    assert atrm(monkeypatch, "run", "hi") == 1
     assert "No OpenAI API key found. Put OPENAI_API_KEY=your-key" in capsys.readouterr().err
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     fake = FakeOpenAI(reply("ready"), reply("Thursday at 3pm."), (401, {"error": {"message": "bad key"}}))
     real = providers.OpenAIClient
     monkeypatch.setattr(cli.providers, "OpenAIClient", lambda **options: real(http=httpx2.AsyncClient(transport=httpx2.MockTransport(fake)), **options))
-    assert anton(monkeypatch, "doctor", "--live") == 0
+    assert atrm(monkeypatch, "doctor", "--live") == 0
     out = capsys.readouterr().out
     assert "found, for OpenAI" in out and "gpt-test answered 'ready'" in out
-    assert anton(monkeypatch, "run", "When is the renewal call?", "--quiet") == 0
+    assert atrm(monkeypatch, "run", "When is the renewal call?", "--quiet") == 0
     assert capsys.readouterr().out.strip() == "Thursday at 3pm."
     assert fake.requests[1][2]["model"] == "gpt-test" and fake.requests[1][0] == "/v1/responses"
-    assert anton(monkeypatch, "run", "again", "--quiet") == 1
+    assert atrm(monkeypatch, "run", "again", "--quiet") == 1
     assert "the API key was rejected. Check OPENAI_API_KEY." in capsys.readouterr().err
 
     toml.write_text('provider = "mistral"\nmodel = "x"\n')
-    assert anton(monkeypatch, "run", "hi") == 1
+    assert atrm(monkeypatch, "run", "hi") == 1
     assert "provider must be one of: anthropic, openai, gemini" in capsys.readouterr().err
 
 
@@ -315,16 +315,16 @@ async def test_gemini_failures_are_retried_or_explained():
 
 
 def test_gemini_is_chosen_in_the_settings(project, monkeypatch, capsys):  # noqa: F811
-    (project / "anton.toml").write_text('provider = "gemini"\nmodel = "gemini-test"\n')
+    (project / "atrm.toml").write_text('provider = "gemini"\nmodel = "gemini-test"\n')
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    assert anton(monkeypatch, "run", "hi") == 1
+    assert atrm(monkeypatch, "run", "hi") == 1
     assert "No Gemini API key found. Put GEMINI_API_KEY=your-key" in capsys.readouterr().err
     monkeypatch.setenv("GEMINI_API_KEY", "g-test")
     fake = FakeGemini(gemini("ready"), gemini("Thursday at 3pm."))
     real = providers.GeminiClient
     monkeypatch.setattr(cli.providers, "GeminiClient", lambda **options: real(http=httpx2.AsyncClient(transport=httpx2.MockTransport(fake)), **options))
-    assert anton(monkeypatch, "doctor", "--live") == 0
+    assert atrm(monkeypatch, "doctor", "--live") == 0
     assert "found, for Gemini" in capsys.readouterr().out
-    assert anton(monkeypatch, "run", "When is the renewal call?", "--quiet") == 0
+    assert atrm(monkeypatch, "run", "When is the renewal call?", "--quiet") == 0
     assert capsys.readouterr().out.strip() == "Thursday at 3pm." and fake.requests[1][1] == "g-test"

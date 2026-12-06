@@ -216,7 +216,7 @@ def explain(status, detail, key_name):
     if status == 401:
         return f"the API key was rejected. Check {key_name}."
     if status == 404 or code == "model_not_found":
-        return "the model was not found. Set `model` in anton.toml to one your account can use."
+        return "the model was not found. Set `model` in atrm.toml to one your account can use."
     if status == 429:
         return ("the account is out of credit or over its quota." if code == "insufficient_quota"
                 else "rate limited. Wait a moment and run it again.")
@@ -457,7 +457,7 @@ class GeminiClient(RestClient):
         if "API key" in said or kind in ("UNAUTHENTICATED", "PERMISSION_DENIED"):
             return f"the API key was rejected. Check {self.key_name}."
         if status == 404:
-            return "the model was not found. Set `model` in anton.toml to one your account can use."
+            return "the model was not found. Set `model` in atrm.toml to one your account can use."
         if status == 429:
             return "rate limited, or the account is over its quota. Wait a moment, or check the plan for this key."
         if "exceeds the maximum number of tokens" in said:

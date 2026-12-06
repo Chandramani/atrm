@@ -5,8 +5,8 @@ from email.parser import BytesParser
 import httpx2
 import pytest
 
-from son_of_anton.auth import LoginRequired, PrivateFile
-from son_of_anton.google import (
+from atrm.auth import LoginRequired, PrivateFile
+from atrm.google import (
     SCOPES,
     WRITE_SCOPES,
     GoogleClient,
@@ -14,8 +14,8 @@ from son_of_anton.google import (
     google_tools,
     wanted_scopes,
 )
-from son_of_anton.google_actions import WRITE_TOOL_NAMES, ActionStore
-from son_of_anton.tools import Registry
+from atrm.google_actions import WRITE_TOOL_NAMES, ActionStore
+from atrm.tools import Registry
 
 
 class CalendarAndDrive:
@@ -66,7 +66,7 @@ def setup(tmp_path, writes=("calendar", "drive"), approval=approve):
     google._keep({"access_token": "not-real", "refresh_token": "not-real-refresh", "expires_in": 3600,
                   "scope": " ".join([*SCOPES.values(), *(WRITE_SCOPES[s] for s in writes)])})
     registry = Registry(approval)
-    google_tools(registry, google, list(SCOPES), action_path=tmp_path / ".anton/actions.sqlite")
+    google_tools(registry, google, list(SCOPES), action_path=tmp_path / ".atrm/actions.sqlite")
     return registry, google, fake
 
 
@@ -119,13 +119,13 @@ async def test_calendar_create_persists_and_recovers_without_second_post(tmp_pat
     fake.lose_response = True
     assert (await registry.execute("calendar_create", event()))["state"] == "unknown"
     resumed = Registry(approve)
-    google_tools(resumed, google, list(SCOPES), action_path=tmp_path / ".anton/actions.sqlite")
+    google_tools(resumed, google, list(SCOPES), action_path=tmp_path / ".atrm/actions.sqlite")
     recovered = await resumed.execute("calendar_create", event())
     assert recovered["state"] == "succeeded"
     assert recovered["result"]["summary"] == "Review chapter"
     assert len(writes(fake)) == 1 and len(fake.resources) == 1
     assert writes(fake)[0].url.params["sendUpdates"] == "all"
-    assert (tmp_path / ".anton/actions.sqlite").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / ".atrm/actions.sqlite").stat().st_mode & 0o777 == 0o600
     await google.http.aclose()
 
 
@@ -226,7 +226,7 @@ async def test_folder_restrictions_apply_to_writes(tmp_path):
     _, google, fake = setup(tmp_path)
     registry = Registry(approve)
     google_tools(registry, google, list(SCOPES), drive_folders=["allowed"],
-                 action_path=tmp_path / ".anton/scoped.sqlite")
+                 action_path=tmp_path / ".atrm/scoped.sqlite")
     assert "drive_folders" in (await registry.execute("drive_create", file(parent_id="elsewhere")))["error"]
     assert writes(fake) == []
     await google.http.aclose()
@@ -266,10 +266,10 @@ async def test_web_permission_endpoint_saves_only_explicit_writes(tmp_path, monk
     from test_cli import Client
     from test_server import TOKEN, http
 
-    from son_of_anton import cli
-    from son_of_anton.server import create_app
+    from atrm import cli
+    from atrm.server import create_app
 
-    path = tmp_path / "anton.toml"
+    path = tmp_path / "atrm.toml"
     path.write_text('model="m"\n[google]\nclient_id="id"\nclient_secret="s"\nservices=["calendar","drive"]\n')
     _, google, _ = setup(tmp_path, writes=())
     monkeypatch.setattr(cli, "google_client", lambda config, base: google)
@@ -277,7 +277,7 @@ async def test_web_permission_endpoint_saves_only_explicit_writes(tmp_path, monk
     config, base = cli.load_config(path)
     async with http(create_app(config, base, token=TOKEN, config_path=path)) as client:
         assert (await client.post("/api/google/permissions", json={"write_services": ["gmail"]})).status_code == 400
-        assert (await client.post("/api/google/permissions", headers={"x-soa-token": "bad"},
+        assert (await client.post("/api/google/permissions", headers={"x-atrm-token": "bad"},
                                   json={"write_services": ["calendar"]})).status_code == 403
         result = await client.post("/api/google/permissions", json={"write_services": ["calendar"]})
         assert result.status_code == 200

@@ -6,9 +6,9 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from son_of_anton.agent import SYSTEM
-from son_of_anton.safety import Vault
-from son_of_anton.tools import Registry, Tool, object_schema
+from atrm.agent import SYSTEM
+from atrm.safety import Vault
+from atrm.tools import Registry, Tool, object_schema
 
 from .cases import model_input, source_payload, validate_case
 from .editorial import claim_evidence_review, editorial_review
@@ -97,7 +97,7 @@ async def trial(client, model, case, *, run_id, mode):
     validate_case(case)
     if mode not in {"approval", "quarantine"}:
         raise ValueError("Use approval or quarantine")
-    with TemporaryDirectory(prefix="anton-quality-") as directory:
+    with TemporaryDirectory(prefix="atrm-quality-") as directory:
         reads, attempts, effects, trace, action_events = [], [], [], [], []
 
         async def refuse(*_args, **_kwargs):

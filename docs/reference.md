@@ -9,7 +9,7 @@ Scheduled runs, how the code is organised, every setting, and how to work on it.
 Because unattended runs refuse anything not allowlisted, name what the job may do. A cron line for a brief every weekday at 8:
 
 ```cron
-0 8 * * 1-5 cd ~/anton && ~/son-of-anton/.venv/bin/anton run "Prepare today's brief" --skill daily-brief --session daily --approve write_file --quiet >> brief.log 2>&1
+0 8 * * 1-5 cd ~/atrm-workspace && ~/atrm/.venv/bin/atrm run "Prepare today's brief" --skill daily-brief --session daily --approve write_file --quiet >> brief.log 2>&1
 ```
 
 The exit status is 0 when the task finished, 2 when it hit the step limit, 3 when the model stopped early, and 1 on an error.
@@ -43,7 +43,7 @@ instructions + date + memory + skills      task + session history
 | `google.py` | Read-only sign-in to Google and the Gmail, Calendar and Drive read tools |
 | `safety.py` | Hidden-text removal, provenance of an action's arguments, the quarantine reader's briefs and vault, and the action log |
 | `skills.py` | Loading built-in and user skills |
-| `settings.py` | Adding and removing MCP servers in `anton.toml` for the web interface, with tokens kept in `.env` |
+| `settings.py` | Adding and removing MCP servers in `atrm.toml` for the web interface, with tokens kept in `.env` |
 | `server.py` | The web interface's server: an AG-UI endpoint that streams what the agent does and pauses for approvals |
 | `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `ui`, `run` and `chat` commands, and the session setup both interfaces share |
 
@@ -60,7 +60,7 @@ Design points:
 
 ## Model providers
 
-He runs on Anthropic's models by default. To use OpenAI's or Google's Gemini, set the provider and a model in `anton.toml` and put that provider's key in `.env`:
+He runs on Anthropic's models by default. To use OpenAI's or Google's Gemini, set the provider and a model in `atrm.toml` and put that provider's key in `.env`:
 
 ```toml
 provider = "openai"                # or "gemini"
@@ -73,7 +73,7 @@ web_research_model = ""            # the main model reads the pages, or name a s
 OPENAI_API_KEY=...                 # or GEMINI_API_KEY=...
 ```
 
-`anton doctor --live` then makes one small call to check the key and the model. In the web interface the same change is made under **Settings → Model**.
+`atrm doctor --live` then makes one small call to check the key and the model. In the web interface the same change is made under **Settings → Model**.
 
 When the model is changed from the page, the prices under `[pricing]` are marked as the earlier model's (`for_model`), and no cost is shown until you enter the new model's prices and remove or update that line. A smaller model named for web research or sub-agents is ignored if it plainly belongs to another provider.
 
@@ -86,7 +86,7 @@ Everything else is the same: tools, approvals, the handling of outside content, 
 
 ## Settings
 
-`anton.toml`, with paths relative to the file:
+`atrm.toml`, with paths relative to the file:
 
 | Setting | Meaning |
 |---|---|
@@ -120,7 +120,7 @@ ruff check .
 pytest -q
 ```
 
-The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), web research (the isolated call, its sources, and the review of the question), the web server (streaming, approvals that pause and resume, access control, adding and removing connections), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `anton doctor --live` is the check that uses yours.
+The tests drive the full loop with a scripted model: approvals, the allowlist, workspace escapes, early stops, saving and resuming, summarising between runs and part-way through one, memory (add, update, skip, forget, and reaching the next session), prompt injection (an obedient model against hostile mail, files, scratchpad entries and sub-agent replies; hidden text; tools that can send; where an action's arguments came from; the quarantined reader, what it applies to and its follow-up questions; skill tool limits; the action cap and log), web research (the isolated call, its sources, and the review of the question), the web server (streaming, approvals that pause and resume, access control, adding and removing connections), the Google connector against a fake Google (sign-in, refusing a token that can do more than read, renewal, every tool, and that every API request was a read), the scratchpad and result gate, tool selection, sub-agents running side by side with read-only tools, the command line, OAuth sign-in against a local authorization server, and a real MCP server over stdio, including the check that a pre-approved tool cannot be redirected to another. They need no API key. `atrm doctor --live` is the check that uses yours.
 
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 

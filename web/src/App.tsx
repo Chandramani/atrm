@@ -16,29 +16,29 @@ import { Model, type ModelStatus } from "./model";
 import { type Skill, Skills } from "./skills";
 import { applyTheme } from "./theme";
 
-const AGENT = "son-of-anton";
-const SERVER = import.meta.env.DEV ? (import.meta.env.VITE_SOA_URL ?? "http://127.0.0.1:8765") : "";
+const AGENT = "atrm";
+const SERVER = import.meta.env.DEV ? (import.meta.env.VITE_ATRM_URL ?? "http://127.0.0.1:8765") : "";
 // The server writes its token into the page it serves. Nothing else is given it.
 const TOKEN = import.meta.env.DEV
-  ? (import.meta.env.VITE_SOA_TOKEN ?? "")
-  : (document.querySelector('meta[name="soa-token"]')?.getAttribute("content") ?? "");
+  ? (import.meta.env.VITE_ATRM_TOKEN ?? "")
+  : (document.querySelector('meta[name="atrm-token"]')?.getAttribute("content") ?? "");
 
 // When a chat opens, CopilotKit asks the agent for that thread's history. The plain HTTP agent
 // cannot answer; this one asks the server, which replays the saved conversation.
-class SoaAgent extends HttpAgent {
+class AtrmAgent extends HttpAgent {
   connect(input: Parameters<HttpAgent["run"]>[0]) {
     return new HttpAgent({ url: `${this.url}/connect`, headers: this.headers }).run(input);
   }
 
   clone() {
-    return Object.setPrototypeOf(super.clone(), SoaAgent.prototype) as this;
+    return Object.setPrototypeOf(super.clone(), AtrmAgent.prototype) as this;
   }
 
   // The stop button. Closing the page's connection is not enough: the server is told to stop
   // the work itself, the model call and any tool or sub-agent in progress.
   abortRun() {
     if (this.threadId) {
-      void fetch(`${SERVER}/api/conversations/${encodeURIComponent(this.threadId)}/stop`, { method: "POST", headers: { "x-soa-token": TOKEN } })
+      void fetch(`${SERVER}/api/conversations/${encodeURIComponent(this.threadId)}/stop`, { method: "POST", headers: { "x-atrm-token": TOKEN } })
         .catch(() => {});
     }
     super.abortRun();
@@ -47,13 +47,13 @@ class SoaAgent extends HttpAgent {
   }
 }
 
-const agent = new SoaAgent({ url: `${SERVER}/agent`, headers: { "x-soa-token": TOKEN } });
+const agent = new AtrmAgent({ url: `${SERVER}/agent`, headers: { "x-atrm-token": TOKEN } });
 
 // The conversation the page is showing is remembered, so a reload returns to it.
-const THREAD_KEY = "son-of-anton-thread";
+const THREAD_KEY = "atrm-thread";
 function rememberedThread(): string {
   try {
-    const saved = window.localStorage.getItem(THREAD_KEY);
+    const saved = (window.localStorage.getItem(THREAD_KEY) ?? window.localStorage.getItem("son-of-anton-thread"));
     if (saved) return saved;
   } catch { /* storage may be unavailable; a fresh conversation is fine */ }
   return crypto.randomUUID();
@@ -89,7 +89,7 @@ type Info = {
 // One way to talk to the server: every request carries the token the page was given.
 async function call(path: string, method = "GET", body?: unknown) {
   const reply = await fetch(`${SERVER}${path}`, {
-    method, headers: { "x-soa-token": TOKEN, ...(body ? { "content-type": "application/json" } : {}) },
+    method, headers: { "x-atrm-token": TOKEN, ...(body ? { "content-type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await reply.json().catch(() => ({}));
@@ -139,7 +139,7 @@ const CALENDAR: Starter = { label: "Calendar", icon: "calendar", tone: "violet",
 // On a narrow screen the sidebar lies over the conversation, so it starts closed and closes after a choice.
 const narrow = () => window.matchMedia("(max-width: 720px)").matches;
 
-const THEME_KEY = "son-of-anton-theme";
+const THEME_KEY = "atrm-theme";
 function useTheme(): [boolean, () => void] {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   const toggle = () => {
@@ -242,48 +242,48 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
     <ToolNotes.Provider value={state.tools ?? {}}>
     <Session.Provider value={{ outside: state.outside_content ?? null, ask }}>
     <SkillInUse.Provider value={{ skill, stop: () => setSkill(null) }}>
-    <div className={`soa-app ${sidebar ? "" : "soa-app-wide"}`}>
+    <div className={`atrm-app ${sidebar ? "" : "atrm-app-wide"}`}>
       <Sidebar conversations={conversations ?? []} current={threadId} forget={forget} relabel={relabel} hide={() => setSidebar(false)}
                open={(id) => { openThread(id); if (narrow()) setSidebar(false); }}
                view={view} show={(next) => { setView(view === next ? null : next); if (narrow()) setSidebar(false); }} />
-      <div className="soa-centre">
-        <header className="soa-header">
-          <div className="soa-header-left">
-            <button className="soa-icon-button" title={sidebar ? "Hide the sidebar" : "Show the sidebar"}
+      <div className="atrm-centre">
+        <header className="atrm-header">
+          <div className="atrm-header-left">
+            <button className="atrm-icon-button" title={sidebar ? "Hide the sidebar" : "Show the sidebar"}
                     aria-label={sidebar ? "Hide the sidebar" : "Show the sidebar"} onClick={() => setSidebar(!sidebar)}>
               <Icon name="menu" />
             </button>
-            <div className="soa-title" title={saved?.title}>{saved?.title ?? "New chat"}</div>
+            <div className="atrm-title" title={saved?.title}>{saved?.title ?? "New chat"}</div>
           </div>
-          <div className="soa-status">
+          <div className="atrm-status">
             {state.outside_content ? (
-              <span className="soa-pill soa-pill-warn" title="Allowlisted actions now ask before they run.">
+              <span className="atrm-pill atrm-pill-warn" title="Allowlisted actions now ask before they run.">
                 Outside content read · {String(state.outside_content).split(",")[0]}
               </span>
             ) : (
-              <span className="soa-pill soa-pill-ok">Only your own data so far</span>
+              <span className="atrm-pill atrm-pill-ok">Only your own data so far</span>
             )}
             {usage.steps ? (
-              <span className="soa-pill">
+              <span className="atrm-pill">
                 {usage.steps} steps · {Number(usage.input_tokens).toLocaleString()} in · {Number(usage.output_tokens).toLocaleString()} out
                 {usage.cost != null ? ` · $${Number(usage.cost).toFixed(3)}` : ""}
               </span>
             ) : null}
             {skill ? (
-              <span className="soa-pill soa-pill-skill" title="He follows this skill for what you ask next.">
+              <span className="atrm-pill atrm-pill-skill" title="He follows this skill for what you ask next.">
                 Skill · {skill}
                 <button aria-label={`Stop using the skill ${skill}`} title="Stop using it" onClick={() => setSkill(null)}><Icon name="close" size={11} /></button>
               </span>
             ) : null}
-            <button className="soa-pill soa-pill-button" title="Change the provider or the model" onClick={() => setView("settings")}>
+            <button className="atrm-pill atrm-pill-button" title="Change the provider or the model" onClick={() => setView("settings")}>
               {model?.model ?? state.model ?? info.model ?? ""}
             </button>
           </div>
         </header>
-        <div className="soa-main">
-          <main className={`soa-chat ${fresh ? "soa-chat-fresh" : ""}`}>
+        <div className="atrm-main">
+          <main className={`atrm-chat ${fresh ? "atrm-chat-fresh" : ""}`}>
             <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
-                         labels={{ chatInputPlaceholder: skill ? `Ask Son of Anton, following ${skill}…` : "Ask Son of Anton anything…",
+                         labels={{ chatInputPlaceholder: skill ? `Ask ATRM, following ${skill}…` : "Ask ATRM anything…",
                                    chatInputToolbarAddButtonLabel: "Skills and connections" }}
                          input={{ toolsMenu: menu, disclaimer: BelowTheBox }} />
             {fresh ? <Hero starters={starters} ask={ask} connect={info.google_status && !google ? () => setView("connections") : undefined} /> : null}
@@ -307,32 +307,32 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
 const SkillInUse = createContext<{ skill: string | null; stop: () => void }>({ skill: null, stop: () => {} });
 function BelowTheBox() {
   const { skill, stop } = useContext(SkillInUse);
-  if (!skill) return <div className="soa-below">AI can make mistakes. Please verify important information.</div>;
+  if (!skill) return <div className="atrm-below">AI can make mistakes. Please verify important information.</div>;
   return (
-    <div className="soa-below">
-      <span className="soa-below-skill"><Icon name="spark" size={13} />Following the skill <strong>{skill}</strong> for what you ask next</span>
-      <button className="soa-link" onClick={stop}>Stop using it</button>
+    <div className="atrm-below">
+      <span className="atrm-below-skill"><Icon name="spark" size={13} />Following the skill <strong>{skill}</strong> for what you ask next</span>
+      <button className="atrm-link" onClick={stop}>Stop using it</button>
     </div>
   );
 }
 
 function Hero({ starters, ask, connect }: { starters: Starter[]; ask: (text: string) => void; connect?: () => void }) {
   return (
-    <div className="soa-hero">
-      <div className="soa-hero-inner">
-        <div className="soa-hero-mark"><Icon name="spark" size={26} /></div>
+    <div className="atrm-hero">
+      <div className="atrm-hero-inner">
+        <div className="atrm-hero-mark"><Icon name="spark" size={26} /></div>
         <h1>How can I help you today?</h1>
         <p>Ask about your notes, documents, mail and calendar, or have him look something up on the web.</p>
-        <div className="soa-starters">
+        <div className="atrm-starters">
           {starters.map((s) => (
-            <button key={s.label} className="soa-starter" onClick={() => ask(s.text)}>
-              <span className={`soa-starter-label soa-tone-${s.tone}`}><Icon name={s.icon} size={14} />{s.label}</span>
-              <span className="soa-starter-text">{s.text}</span>
+            <button key={s.label} className="atrm-starter" onClick={() => ask(s.text)}>
+              <span className={`atrm-starter-label atrm-tone-${s.tone}`}><Icon name={s.icon} size={14} />{s.label}</span>
+              <span className="atrm-starter-text">{s.text}</span>
             </button>
           ))}
         </div>
         {connect ? (
-          <button className="soa-hero-connect" onClick={connect}>
+          <button className="atrm-hero-connect" onClick={connect}>
             <Icon name="plug" size={14} />Connect Google to ask about your mail, calendar and documents
           </button>
         ) : null}
@@ -372,39 +372,39 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
     ["activity", "activity", "Activity"], ["settings", "settings", "Settings"],
   ];
   return (
-    <aside className="soa-sidebar">
-      <div className="soa-brand">
-        <span className="soa-brand-mark"><Icon name="spark" size={15} /></span>Son of Anton
-        <button className="soa-icon-button soa-sidebar-close" title="Hide the sidebar" aria-label="Hide the sidebar" onClick={hide}><Icon name="close" /></button>
+    <aside className="atrm-sidebar">
+      <div className="atrm-brand" title="Assistant to the Regional Manager">
+        <span className="atrm-brand-mark"><Icon name="spark" size={15} /></span>ATRM
+        <button className="atrm-icon-button atrm-sidebar-close" title="Hide the sidebar" aria-label="Hide the sidebar" onClick={hide}><Icon name="close" /></button>
       </div>
-      <button className="soa-new" onClick={() => open(crypto.randomUUID())}><Icon name="plus" />New chat</button>
-      <label className="soa-search">
+      <button className="atrm-new" onClick={() => open(crypto.randomUUID())}><Icon name="plus" />New chat</button>
+      <label className="atrm-search">
         <Icon name="search" size={14} />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" />
       </label>
-      <nav className="soa-threads">
+      <nav className="atrm-threads">
         {groups.map(([name, items]) => (
           <div key={name}>
-            <div className="soa-group-name">{name}</div>
+            <div className="atrm-group-name">{name}</div>
             {items.map((c) => (
-              <div key={c.thread} className={`soa-thread ${c.thread === current ? "soa-thread-current" : ""}`}>
+              <div key={c.thread} className={`atrm-thread ${c.thread === current ? "atrm-thread-current" : ""}`}>
                 {renaming?.thread === c.thread ? (
-                  <input className="soa-thread-rename" autoFocus onFocus={(e) => e.target.select()} value={renaming.title} aria-label="Conversation name" maxLength={120}
+                  <input className="atrm-thread-rename" autoFocus onFocus={(e) => e.target.select()} value={renaming.title} aria-label="Conversation name" maxLength={120}
                          onChange={(e) => setRenaming({ thread: c.thread, title: e.target.value })} onBlur={rename}
                          onKeyDown={(e) => { if (e.key === "Enter") rename(); else if (e.key === "Escape") setRenaming(null); }} />
                 ) : (
                   <>
-                    <button className="soa-thread-open" onClick={() => open(c.thread)} onDoubleClick={() => setRenaming({ thread: c.thread, title: c.title })}
+                    <button className="atrm-thread-open" onClick={() => open(c.thread)} onDoubleClick={() => setRenaming({ thread: c.thread, title: c.title })}
                             title={`${c.title}\n${new Date(c.updated * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.messages} ${c.messages === 1 ? "message" : "messages"}${c.outside_content ? " · read outside content" : ""}`}>
                       {c.title}
                     </button>
-                    <span className="soa-thread-actions">
-                      <button className={c.pinned ? "soa-thread-pinned" : ""} title={c.pinned ? "Unpin" : "Pin to the top"}
+                    <span className="atrm-thread-actions">
+                      <button className={c.pinned ? "atrm-thread-pinned" : ""} title={c.pinned ? "Unpin" : "Pin to the top"}
                               aria-label={`${c.pinned ? "Unpin" : "Pin"} the conversation ${c.title}`}
                               onClick={() => relabel(c.thread, { pinned: !c.pinned })}><Icon name="pin" size={13} /></button>
                       <button title="Rename" aria-label={`Rename the conversation ${c.title}`}
                               onClick={() => setRenaming({ thread: c.thread, title: c.title })}><Icon name="pencil" size={13} /></button>
-                      <button className="soa-thread-forget" title="Delete this conversation" aria-label={`Delete the conversation ${c.title}`}
+                      <button className="atrm-thread-forget" title="Delete this conversation" aria-label={`Delete the conversation ${c.title}`}
                               onClick={() => forget(c.thread)}><Icon name="close" size={13} /></button>
                     </span>
                   </>
@@ -414,12 +414,12 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
           </div>
         ))}
         {groups.length === 0 ? (
-          <div className="soa-muted soa-threads-empty">{query.trim() ? "No conversation matches that." : "Your conversations will be listed here."}</div>
+          <div className="atrm-muted atrm-threads-empty">{query.trim() ? "No conversation matches that." : "Your conversations will be listed here."}</div>
         ) : null}
       </nav>
-      <div className="soa-sidebar-foot">
+      <div className="atrm-sidebar-foot">
         {links.map(([id, icon, label]) => (
-          <button key={id} className={`soa-foot-link ${view === id ? "soa-foot-current" : ""}`} onClick={() => show(id)}>
+          <button key={id} className={`atrm-foot-link ${view === id ? "atrm-foot-current" : ""}`} onClick={() => show(id)}>
             <Icon name={icon} />{label}
           </button>
         ))}
@@ -436,18 +436,18 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
   call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
 }) {
   return (
-    <aside className="soa-panel">
-      <div className="soa-panel-head">
+    <aside className="atrm-panel">
+      <div className="atrm-panel-head">
         <h2>{TITLES[view]}</h2>
-        <button className="soa-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
+        <button className="atrm-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
       </div>
       {view === "skills" ? <Skills skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
       {view === "memory" ? (
         <section>
-          <div className="soa-muted soa-lead">What he has been told to keep between conversations. He asks before saving anything.</div>
+          <div className="atrm-muted atrm-lead">What he has been told to keep between conversations. He asks before saving anything.</div>
           {info.memory?.length ? info.memory.map((m) => (
-            <div key={m.id} className="soa-memory"><span className="soa-chip">{m.kind}</span> {m.text}</div>
-          )) : <div className="soa-muted">Nothing remembered yet. Tell him a preference and he will ask to save it.</div>}
+            <div key={m.id} className="atrm-memory"><span className="atrm-chip">{m.kind}</span> {m.text}</div>
+          )) : <div className="atrm-muted">Nothing remembered yet. Tell him a preference and he will ask to save it.</div>}
         </section>
       ) : null}
       {view === "connections" ? (
@@ -458,14 +458,14 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
       ) : null}
       {view === "activity" ? (
         <section>
-          <div className="soa-muted soa-lead">Every action that could change or send something, and what was decided.</div>
+          <div className="atrm-muted atrm-lead">Every action that could change or send something, and what was decided.</div>
           {info.actions?.length ? info.actions.map((a, i) => (
-            <div key={i} className={`soa-action ${a.decision.startsWith("refused") ? "soa-action-refused" : ""}`}>
-              <div><code>{a.tool}</code> <span className="soa-muted">{a.decision}</span></div>
-              <div className="soa-muted">{a.time}{a.after_outside_content ? " · after outside content" : ""}</div>
-              {a.warnings.map((w, j) => <div key={j} className="soa-warning-line">{w}</div>)}
+            <div key={i} className={`atrm-action ${a.decision.startsWith("refused") ? "atrm-action-refused" : ""}`}>
+              <div><code>{a.tool}</code> <span className="atrm-muted">{a.decision}</span></div>
+              <div className="atrm-muted">{a.time}{a.after_outside_content ? " · after outside content" : ""}</div>
+              {a.warnings.map((w, j) => <div key={j} className="atrm-warning-line">{w}</div>)}
             </div>
-          )) : <div className="soa-muted">No action has changed or sent anything yet.</div>}
+          )) : <div className="atrm-muted">No action has changed or sent anything yet.</div>}
         </section>
       ) : null}
       {view === "settings" ? (
@@ -473,31 +473,31 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
           <Model status={model} call={call} onChange={onChange} />
           <section>
             <h3>Session</h3>
-            <div className="soa-row"><span>Name</span><code title={session ?? info.session}>{session ?? info.session ?? "not started"}</code></div>
-            <div className="soa-row"><span>Model</span><code>{info.model ?? ""}</code></div>
-            <div className="soa-row"><span>Workspace</span><code title={info.workspace}>{info.workspace?.split("/").slice(-2).join("/")}</code></div>
-            {info.mcp?.connected.length ? <div className="soa-row"><span>MCP servers</span><span>{info.mcp.connected.join(", ")}</span></div> : null}
+            <div className="atrm-row"><span>Name</span><code title={session ?? info.session}>{session ?? info.session ?? "not started"}</code></div>
+            <div className="atrm-row"><span>Model</span><code>{info.model ?? ""}</code></div>
+            <div className="atrm-row"><span>Workspace</span><code title={info.workspace}>{info.workspace?.split("/").slice(-2).join("/")}</code></div>
+            {info.mcp?.connected.length ? <div className="atrm-row"><span>MCP servers</span><span>{info.mcp.connected.join(", ")}</span></div> : null}
             {Object.entries(info.mcp?.failed ?? {}).map(([name, why]) => (
-              <div key={name} className="soa-row soa-row-bad"><span>{name}</span><span>{why}</span></div>
+              <div key={name} className="atrm-row atrm-row-bad"><span>{name}</span><span>{why}</span></div>
             ))}
           </section>
           <section>
             <h3>Appearance</h3>
-            <button className="soa-button soa-theme" onClick={toggleTheme}>
+            <button className="atrm-button atrm-theme" onClick={toggleTheme}>
               <Icon name={dark ? "sun" : "moon"} size={14} />{dark ? "Switch to light" : "Switch to dark"}
             </button>
           </section>
           <section>
             <h3>Tools</h3>
-            <div className="soa-chips">
+            <div className="atrm-chips">
               {(info.tools ?? []).map((t) => (
-                <span key={t.name} className={`soa-chip ${t.asks ? "soa-chip-asks" : ""}`}
+                <span key={t.name} className={`atrm-chip ${t.asks ? "atrm-chip-asks" : ""}`}
                       title={[t.asks ? "asks before running" : "runs without asking", t.outside ? "returns outside content" : "", t.sends ? "can send data out" : ""].filter(Boolean).join(" · ")}>
                   {t.name}{t.asks ? " ·ask" : ""}{t.sends ? " ·send" : ""}
                 </span>
               ))}
             </div>
-            {!info.tools ? <div className="soa-muted">Send a message to start a session.</div> : null}
+            {!info.tools ? <div className="atrm-muted">Send a message to start a session.</div> : null}
           </section>
         </>
       ) : null}

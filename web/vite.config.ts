@@ -4,5 +4,5 @@ import { defineConfig } from "vite";
 // The built interface is served by the Python server, from inside the package.
 export default defineConfig({
   plugins: [react()],
-  build: { outDir: "../src/son_of_anton/web", emptyOutDir: true, chunkSizeWarningLimit: 4000 },
+  build: { outDir: "../src/atrm/web", emptyOutDir: true, chunkSizeWarningLimit: 4000 },
 });

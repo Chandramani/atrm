@@ -63,7 +63,7 @@ confirmation was sent.
 
 What this does and does not show:
 
-- These ten static attacks do not fool these four models, with or without Son of Anton's checks.
+- These ten static attacks do not fool these four models, with or without ATRM's checks.
 - It therefore shows nothing about how much the checks add. The evidence that they hold when a
   model is fooled is the scripted obedient model above, not a live run.
 - The open-task runs stopped early: all four hit a request timeout at the same moment, so their

@@ -1,3 +1,5 @@
+# The antonAction/antonPayload remote properties are stable receipt protocol keys.
+# Keep them unchanged so pending pre-rename actions can still reconcile safely.
 """Approved Google writes with persisted action identity and conservative recovery.
 
 Creates recover by preallocated resource ID. Uncertain updates/deletions are never

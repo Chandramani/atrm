@@ -4,11 +4,16 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
-anton.toml
-.anton/
+atrm.toml
+.atrm/
 workspace/
 dist/
 google_client.json
 client_secret*.json
 web/node_modules/
+src/atrm/web/
+
+# Legacy private state and settings remain private after the rename.
+anton.toml
+.anton/
 src/son_of_anton/web/

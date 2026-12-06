@@ -4,7 +4,7 @@
 
 In Connections → Google, tick Calendar actions and/or Drive actions, save, and
 complete the new Google consent. Or add `write_services = ["calendar", "drive"]`
-to the existing `[google]` configuration and run `soa login google`.
+to the existing `[google]` configuration and run `atrm login google`.
 
 This implementation does not change your local configuration automatically.
 Old read-only tokens remain read-only. Gmail sending, native Docs/Sheets/Slides
@@ -55,7 +55,7 @@ than overwriting another change. Optional description/location fields are preser
 when omitted from updates. Attendees are an explicit complete replacement list.
 
 Drive text replacement does not currently use a version precondition. Use it for
-files controlled by Son of Anton, not concurrently edited collaborative documents. Drive
+files controlled by ATRM, not concurrently edited collaborative documents. Drive
 folder restrictions are verified before a write, but external folder moves can
 race that check. Drive trashing a folder also affects its contents and remains
 subject to the approval boundary.

@@ -1,4 +1,4 @@
-// A view Son of Anton drew. This file and OpenUI's renderer are loaded on first use.
+// A view ATRM drew. This file and OpenUI's renderer are loaded on first use.
 import "@openuidev/react-ui/components.css";
 
 import { Renderer } from "@openuidev/react-lang";
@@ -34,20 +34,20 @@ export default function Present({ parameters, status }: ToolProps) {
   };
 
   return (
-    <div className="soa-present">
+    <div className="atrm-present">
       {broken ? (
-        <pre className="soa-pre">{program}</pre>
+        <pre className="atrm-pre">{program}</pre>
       ) : (
         <Renderer response={program} library={library} isStreaming={status !== "complete"} onAction={onAction}
                   onError={(errors: any[]) => { if (status === "complete" && errors?.length && !program.includes("root")) setBroken(true); }} />
       )}
-      <div className="soa-present-foot">
-        <span>{broken ? "He tried to draw this view, but the program was not valid, so it is shown as written." : "Drawn by Son of Anton with OpenUI"}</span>
-        {broken ? null : <button className="soa-link" onClick={() => setSource(!source)}>{source ? "Hide source" : "Show source"}</button>}
+      <div className="atrm-present-foot">
+        <span>{broken ? "He tried to draw this view, but the program was not valid, so it is shown as written." : "Drawn by ATRM with OpenUI"}</span>
+        {broken ? null : <button className="atrm-link" onClick={() => setSource(!source)}>{source ? "Hide source" : "Show source"}</button>}
       </div>
-      {source && !broken ? <pre className="soa-pre">{program}</pre> : null}
-      {outside ? <div className="soa-present-note">Drawn after reading outside content. It is for reading only.</div> : null}
-      {notice ? <div className="soa-alert">{notice}</div> : null}
+      {source && !broken ? <pre className="atrm-pre">{program}</pre> : null}
+      {outside ? <div className="atrm-present-note">Drawn after reading outside content. It is for reading only.</div> : null}
+      {notice ? <div className="atrm-alert">{notice}</div> : null}
     </div>
   );
 }

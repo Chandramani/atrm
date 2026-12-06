@@ -1,4 +1,4 @@
-"""Son of Anton over the AG-UI protocol, for a web interface.
+"""ATRM over the AG-UI protocol, for a web interface.
 
 One endpoint, POST /agent, takes an AG-UI run request and streams back AG-UI events: text, tool
 calls and their results, sub-agents, and state. An action that needs approval ends the run with an
@@ -55,6 +55,8 @@ from starlette.routing import Route
 
 from . import auth, cli, providers, settings, skills
 from .mcp import MCPConnections
+from .paths import config_path as default_config_path
+from .paths import state_dir
 from .safety import ActionLog
 from .tools import Registry
 
@@ -171,7 +173,7 @@ class Thread:
         # the real one, so a refused action would be drawn as if it had run.
         interrupt = Interrupt(
             id=str(uuid.uuid4()), reason="approval",
-            message=f"Son of Anton wants to run {name}.", response_schema=APPROVAL_SCHEMA,
+            message=f"ATRM wants to run {name}.", response_schema=APPROVAL_SCHEMA,
             metadata={"tool": name, "tool_call_id": CURRENT_CALL.get(), "arguments": arguments,
                       "reasons": reason.splitlines()})
         future = asyncio.get_running_loop().create_future()
@@ -193,7 +195,7 @@ class Thread:
 
     def start(self, task, skill=None):
         if self.task and not self.task.done():
-            raise RuntimeError("Son of Anton is still working on the previous message in this conversation.")
+            raise RuntimeError("ATRM is still working on the previous message in this conversation.")
         while not self.queue.empty():  # what a stopped run left behind, with nobody listening
             self.queue.get_nowait()
         self.task = asyncio.create_task(self._run(task, skill))
@@ -345,7 +347,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
     builds a real one, and tests pass their own."""
     token = token or secrets.token_urlsafe(24)
     threads = {}
-    config_path = Path(config_path or base / "anton.toml")
+    config_path = Path(config_path or default_config_path(base))
 
     def default_factory(name, approve, observe):
         return cli.open_session(config, base, name, approve, attended=True, observe=observe, present=True)
@@ -358,12 +360,12 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         own = {f"http://{request.headers.get('host', '')}"} | ({dev_origin} if dev_origin else set())
         if origin and origin not in own:
             return False
-        return hmac.compare_digest(request.headers.get("x-soa-token", ""), token)
+        return hmac.compare_digest(request.headers.get("x-atrm-token", ""), token)
 
     def cors(response, request):
         if dev_origin and request.headers.get("origin") == dev_origin:
             response.headers["access-control-allow-origin"] = dev_origin
-            response.headers["access-control-allow-headers"] = "content-type, accept, x-soa-token"
+            response.headers["access-control-allow-headers"] = "content-type, accept, x-atrm-token"
             response.headers["access-control-allow-methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         return response
 
@@ -382,7 +384,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         if request.method == "OPTIONS":
             return cors(Response(status_code=204), request)
         if not allowed(request):
-            return JSONResponse({"error": "This request did not come from Son of Anton's own page."}, status_code=403)
+            return JSONResponse({"error": "This request did not come from ATRM's own page."}, status_code=403)
         run_input = RunAgentInput.model_validate(await request.json())
         encoder = EventEncoder(accept=request.headers.get("accept"))
 
@@ -413,13 +415,13 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         return cors(StreamingResponse(body, media_type=encoder.get_content_type(),
                                       headers={"cache-control": "no-store"}), request)
 
-    sessions = base / ".anton" / "sessions"
+    sessions = state_dir(base) / "sessions"
 
     def session_file(thread_id):
         return sessions / f"ui-{re.sub(r'[^a-zA-Z0-9_-]', '', thread_id)[:40] or 'session'}.json"
 
     # Names and pins the user gave their conversations, kept beside the sessions and not in them.
-    labels_file = base / ".anton" / "conversations.json"
+    labels_file = state_dir(base) / "conversations.json"
     try:
         labels = json.loads(labels_file.read_text()) if labels_file.exists() else {}
     except ValueError:
@@ -542,7 +544,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                 item.unlink()
                 removed = True
         for folder in ("scratch", "quarantine"):
-            shutil.rmtree(base / ".anton" / folder / path.stem, ignore_errors=True)
+            shutil.rmtree(state_dir(base) / folder / path.stem, ignore_errors=True)
         if labels.pop(path.stem[3:], None) is not None:
             save_labels()
         return cors(JSONResponse({"removed": removed}), request)
@@ -555,7 +557,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             return JSONResponse({"error": "forbidden"}, status_code=403)
         thread = threads.get(request.query_params.get("thread", ""))
         data = {"model": config["model"], "workspace": str(base / config.get("workspace", "workspace")),
-                "actions": ActionLog(base / ".anton" / "actions.log").recent(15)[::-1]}
+                "actions": ActionLog(state_dir(base) / "actions.log").recent(15)[::-1]}
         if thread and thread.live:
             live = thread.live
             data["session"] = thread.name
@@ -804,10 +806,10 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
     async def page(request):
         index = WEB / "index.html"
         if not index.exists():
-            return HTMLResponse("<h1>Son of Anton</h1><p>The web interface has not been built. "
+            return HTMLResponse("<h1>ATRM</h1><p>The web interface has not been built. "
                                 "Run <code>npm install &amp;&amp; npm run build</code> in the <code>web</code> folder.</p>",
                                 status_code=503)
-        return HTMLResponse(index.read_text().replace("__SOA_TOKEN__", token),
+        return HTMLResponse(index.read_text().replace("__ATRM_TOKEN__", token),
                             headers={"cache-control": "no-store", "content-security-policy": CSP,
                                      "referrer-policy": "no-referrer", "x-content-type-options": "nosniff"})
 
@@ -852,9 +854,9 @@ async def serve(config, base, port=8765, open_browser=True, dev=False, config_pa
     dev_origin = "http://localhost:5173" if dev else None
     app = create_app(config, base, dev_origin=dev_origin, config_path=config_path)
     address = f"http://127.0.0.1:{port}"
-    print(f"Son of Anton is at {address}  (Ctrl-C to stop)")
+    print(f"ATRM is at {address}  (Ctrl-C to stop)")
     if dev:
-        print(f"Development: run `npm run dev` in web/ with VITE_SOA_TOKEN={app.state.token}")
+        print(f"Development: run `npm run dev` in web/ with VITE_ATRM_TOKEN={app.state.token}")
     elif open_browser:
         import webbrowser
 

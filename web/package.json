@@ -1,5 +1,5 @@
 {
-  "name": "son-of-anton-web",
+  "name": "atrm-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "prompt": "npx --yes @openuidev/cli@0.6.3 --no-telemetry generate ./src/library.ts --export library --prompt-options promptOptions --out ../src/son_of_anton/openui_prompt.txt --no-interactive && rm -f ../src/son_of_anton/openui_prompt.spec.json"
+    "prompt": "npx --yes @openuidev/cli@0.6.3 --no-telemetry generate ./src/library.ts --export library --prompt-options promptOptions --out ../src/atrm/openui_prompt.txt --no-interactive && rm -f ../src/atrm/openui_prompt.spec.json"
   },
   "dependencies": {
     "@ag-ui/client": "^1.0.5",

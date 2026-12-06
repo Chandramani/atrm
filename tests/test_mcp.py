@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from son_of_anton.mcp import MCPConnections, expand, flatten, tool_name
-from son_of_anton.tools import Registry
+from atrm.mcp import MCPConnections, expand, flatten, tool_name
+from atrm.tools import Registry
 
 SERVER = Path(__file__).resolve().parents[1] / "examples" / "notes_server.py"
 
@@ -24,12 +24,12 @@ async def test_real_stdio_server_discovery_and_action(tmp_path):
         approval.assert_not_awaited()
         assert await registry.execute("notes__add_note", {"title": "hello", "content": "world"}) == "Created hello.txt"
         approval.assert_awaited_once()
-        # The server runs in the folder holding the settings, wherever Son of Anton was started.
+        # The server runs in the folder holding the settings, wherever ATRM was started.
         assert (tmp_path / "workspace/notes/hello.txt").read_text() == "world"
         assert await registry.execute("notes__list_notes", {}) == "hello.txt"
         failed = await registry.execute("notes__add_note", {"title": "bad title!", "content": "x"})
         assert "error" in failed and "letters, digits" in failed["error"]
-    assert (tmp_path / ".anton/logs/mcp-notes.log").exists()
+    assert (tmp_path / ".atrm/logs/mcp-notes.log").exists()
 
 
 async def test_arguments_cannot_redirect_a_pre_approved_tool(tmp_path):
@@ -49,7 +49,7 @@ async def test_a_broken_server_is_skipped_and_the_rest_still_load(tmp_path, monk
     monkeypatch.delenv("ANTON_TEST_MISSING", raising=False)
     warnings = []
     servers = {
-        "missing": {"command": "anton-no-such-program-xyz"},
+        "missing": {"command": "atrm-no-such-program-xyz"},
         "secret": {"transport": "http", "url": "http://127.0.0.1:9/mcp",
                    "headers": {"Authorization": "Bearer ${ANTON_TEST_MISSING}"}},
         "bad name": notes(),
@@ -61,7 +61,7 @@ async def test_a_broken_server_is_skipped_and_the_rest_still_load(tmp_path, monk
     async with MCPConnections(servers, registry, tmp_path, warn=warnings.append) as connections:
         assert set(connections.failed) == {"missing", "secret", "bad name", "odd", "dead"}
         assert "ANTON_TEST_MISSING is not set" in connections.failed["secret"]
-        assert "anton-no-such-program-xyz" in connections.failed["missing"]
+        assert "atrm-no-such-program-xyz" in connections.failed["missing"]
         assert "Connect" in connections.failed["dead"]
         assert list(connections.connected) == ["notes"]
         assert await registry.execute("notes__list_notes", {}) == "[]"
