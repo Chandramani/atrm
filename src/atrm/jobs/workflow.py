@@ -10,6 +10,12 @@ from .store import Store
 MAX_BYTES = 5_000_000
 
 
+def check_limit(limit):
+    """A presentation limit is absent or a strictly positive int; bool is not a count."""
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("Shortlist limit must be a positive integer")
+
+
 class Workflow:
     def __init__(self, database, workspace):
         self.database, self.workspace = Path(database), Path(workspace).resolve()
@@ -44,9 +50,21 @@ class Workflow:
         with Store(self.database) as store:
             return store.get_profile()
 
-    def shortlist(self):
+    def shortlist(self, limit=None):
+        """Full deterministic report, or its first `limit` jobs plus `selection` metadata.
+
+        The limit only bounds presentation: ranking, inventory metadata and stored state are
+        those of the complete report. Validation runs before the store is opened or created.
+        """
+        check_limit(limit)
         with Store(self.database) as store:
-            return shortlist(store)
+            result = shortlist(store)
+        if limit is not None:
+            total = len(result["jobs"])
+            result["jobs"] = result["jobs"][:limit]
+            result["selection"] = {"limit": limit, "total_jobs": total,
+                                   "returned_jobs": len(result["jobs"]), "truncated": total > limit}
+        return result
 
     def pipeline(self):
         with Store(self.database) as store:
@@ -60,9 +78,13 @@ class Workflow:
         with Store(self.database) as store:
             return store.mark(identifier, stage, reason)
 
-    def export(self, name):
+    def export(self, name, limit=None):
+        check_limit(limit)
         path = self.file(name)
-        result = self.shortlist()
+        return self._save(path, self.shortlist(limit))
+
+    def _save(self, path, result):
+        """Write an already computed report to a path previously checked by `file`."""
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.taint.mark(str(path.relative_to(self.workspace)), strict=True)
         path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")

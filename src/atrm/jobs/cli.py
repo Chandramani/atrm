@@ -1,5 +1,6 @@
 """Job commands: local operations by default; source collection requires explicit --live."""
 
+import argparse
 import json
 import tomllib
 from pathlib import Path
@@ -7,6 +8,13 @@ from pathlib import Path
 from ..paths import state_dir
 from .contracts import STAGES
 from .workflow import Workflow
+
+
+def positive_integer(text):
+    """Strict count for argparse: ASCII digits only, at least 1 (no signs, spaces or underscores)."""
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {text!r}")
+    return int(text)
 
 
 def add_parser(sub):
@@ -20,6 +28,8 @@ def add_parser(sub):
     ingest.add_argument("path")
     show = commands.add_parser("shortlist", help="Explain literal evidence matches, constraints and unknowns")
     show.add_argument("--output", help="Also save the report to this workspace path")
+    show.add_argument("--limit", type=positive_integer, metavar="N",
+                      help="Show at most N jobs from the existing ranking; does not collect, rerank or change jobs")
     commands.add_parser("pipeline", help="Show local tracking and source history")
     collect = commands.add_parser("collect", help="Review a collection plan; source requests require --live")
     collect.add_argument("--plan", required=True, help="Collection-plan JSON file inside the workspace")
@@ -81,9 +91,11 @@ async def run(args):
         elif args.jobs_command == "import":
             result = workflow.import_snapshot(args.path)
         elif args.jobs_command == "shortlist":
-            result = workflow.shortlist()
-            if args.output:
-                result["export"] = workflow.export(args.output)
+            # Compute once so the saved file is exactly the report shown (minus this receipt).
+            target = workflow.file(args.output) if args.output else None
+            result = workflow.shortlist(args.limit)
+            if target:
+                result["export"] = workflow._save(target, result)
         elif args.jobs_command == "mark":
             result = workflow.mark(args.job_id, args.stage, args.reason)
         else:
