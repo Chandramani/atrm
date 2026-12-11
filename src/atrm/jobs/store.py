@@ -7,6 +7,7 @@ from pathlib import Path
 from .contracts import STAGES, aliases, canonical, digest, profile, snapshot, string
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS verification_receipts (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS profiles (revision TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS current_profile (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, stage TEXT NOT NULL DEFAULT 'new', reason TEXT NOT NULL DEFAULT '');
@@ -117,3 +118,18 @@ class Store:
             self.db.execute("INSERT INTO decisions(job_id, stage, reason) VALUES (?, ?, ?)", (job_id, stage, reason))
         return {"job_id": job_id, "stage": stage, "reason": reason,
                 "effect": "local tracking only; no application, message or external account change"}
+
+    def save_verification(self, identifier, receipt):
+        """Append-only historical proof; never replace earlier evidence."""
+        with self.db:
+            self.db.execute("INSERT INTO verification_receipts VALUES (?, ?)",
+                            (identifier, json.dumps(receipt, ensure_ascii=False)))
+
+    def verification(self, identifier):
+        row = self.db.execute("SELECT payload FROM verification_receipts WHERE id=?", (identifier,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown verification receipt")
+        return json.loads(row[0])
+
+    def logical_inputs(self):
+        return {"career": self.get_profile(), "sources": self.sources(), "inventory": self.vacancies()}
