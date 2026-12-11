@@ -115,6 +115,12 @@ class Registry:
         self.scope = None  # name patterns of the only tools usable right now, when a skill sets them
         self.history = list  # returns the session's messages, for working out where values came from
         self.log = log or (lambda *record, **details: None)
+        # Called with (name, arguments) after review and approval, just before the handler starts:
+        # the last point at which a call is known not to have run.
+        self.before_dispatch = None
+        # Called with (name, arguments) when a started handler raises, times out or returns an error.
+        # The error becomes the observed result, but it is not evidence that nothing happened.
+        self.after_unsettled = None
 
     def add(self, tool):
         if tool.name in self.tools:
@@ -165,6 +171,7 @@ class Registry:
         return allowed and not reasons, reasons, notes
 
     async def execute(self, name, arguments):
+        started = False
         try:
             tool = self.tools.get(name)
             if tool is None:
@@ -199,20 +206,33 @@ class Registry:
                 self.log(name, arguments, decision, tainted, reasons)
                 if tainted:
                     self.actions_after_untrusted += 1
+            if self.before_dispatch:
+                self.before_dispatch(name, arguments)
+            started = True
             async with asyncio.timeout(tool.timeout or self.timeout):
                 # The arguments stay one dict: nothing the model sends can become a keyword
                 # that changes which tool runs.
                 result = await tool.handler(arguments)
+            if isinstance(result, dict) and "error" in result:
+                # A returned error is an observation, not proof that a write had no effect.
+                # Keep the result intact; only calls that reached the handler are uncertain.
+                self._unsettled(started, name, arguments)
             if tool.private:
                 self.taint.private = True
             if tool.untrusted:
                 self.taint.touch(name, tool.quarantine)
             return result
         except TimeoutError:
+            self._unsettled(started, name, arguments)
             limit = (self.tools[name].timeout if name in self.tools else None) or self.timeout
             return {"error": f"{name} did not finish within {limit:.0f} seconds and was stopped."}
         except Exception as exc:  # noqa: BLE001 - tool failures become observations
+            self._unsettled(started, name, arguments)
             return {"error": f"{type(exc).__name__}: {exc}"}
+
+    def _unsettled(self, started, name, arguments):
+        if started and self.after_unsettled:
+            self.after_unsettled(name, arguments)
 
 
 def object_schema(properties, required):

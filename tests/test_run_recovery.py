@@ -1,0 +1,644 @@
+"""Truthful per-call outcomes after an interrupted run: the run journal and its recovery."""
+
+import asyncio
+import json
+import subprocess
+import sys
+from unittest.mock import AsyncMock
+
+import pytest
+from conftest import call, fake_client, response, text
+from test_cli import Client, atrm, project  # noqa: F401 - project is a fixture
+from test_subagents import is_sub, last_results, scripted
+
+from atrm import cli
+from atrm.agent import UNKNOWN, Agent, repair
+from atrm.paths import state_dir
+from atrm.run_journal import NOT_RUN, RunJournal, SessionBusy, binding
+from atrm.tools import Registry, Taint, Tool, local_tools, object_schema
+
+
+def journal_for(tmp_path, session="s", **options):
+    return RunJournal(tmp_path / "state" / "run-journal.sqlite", session, **options)
+
+
+def registry_with(tmp_path, approve=None, extra=()):
+    registry = Registry(approve or AsyncMock(return_value=True))
+    local_tools(registry, tmp_path / "ws")
+    for tool in extra:
+        registry.add(tool)
+    return registry
+
+
+def effect_tool(name, effects, behaviour=None, **options):
+    """A side-effecting tool that records each time its handler really starts."""
+    async def handler(arguments):
+        effects.append((name, arguments))
+        if behaviour:
+            return await behaviour(arguments)
+        return {"done": arguments}
+    return Tool(name, f"{name} test tool", object_schema({"n": {"type": "integer"}}, []), handler, **options)
+
+
+async def interrupted(agent, history, task="go"):
+    """Run until the agent is stopped; return the history as the session would have saved it."""
+    saved = {}
+
+    def keep(messages, usage):
+        saved["messages"] = json.loads(json.dumps(messages))
+
+    with pytest.raises((asyncio.CancelledError, KeyboardInterrupt, RuntimeError)):
+        await agent.run(task, history, on_step=keep)
+    return saved["messages"]
+
+
+def results_of(messages):
+    assert messages[-1]["role"] == "user"
+    return [(b["tool_use_id"], b["content"], b["is_error"]) for b in messages[-1]["content"]]
+
+
+# --------------------------------------------------------------------- stopped before dispatch
+
+
+async def test_a_call_stopped_at_its_approval_is_known_not_to_have_run(tmp_path):
+    effects = []
+
+    async def approve(*args):
+        raise asyncio.CancelledError  # the person closed the page while being asked
+
+    registry = registry_with(tmp_path, approve, [effect_tool("send", effects)])
+    journal = journal_for(tmp_path)
+    agent = Agent(fake_client(response([call("send", {"n": 1}, "c1")], "tool_use")), "m", registry, {}, journal=journal)
+    saved = await interrupted(agent, [])
+    assert effects == []
+    recovered = journal.recover(list(saved))
+    assert results_of(recovered) == [("c1", NOT_RUN, True)]
+    assert recovered[:-1] == saved  # earlier messages are untouched
+
+
+async def test_after_the_first_success_in_a_sequential_batch_it_is_kept_exactly(tmp_path):
+    effects, seen = [], {}
+    journal = journal_for(tmp_path)
+
+    async def approve(name, arguments, *rest):
+        if arguments["n"] == 2:
+            # The first result is already durable before the second call is even asked about.
+            seen["first"] = journal.outcomes(seen["history"])[0][0]
+            raise KeyboardInterrupt
+        return True
+
+    registry = registry_with(tmp_path, approve, [effect_tool("send", effects)])
+    batch = [call("send", {"n": 1}, "c1"), call("send", {"n": 2}, "c2"), call("send", {"n": 3}, "c3")]
+    agent = Agent(fake_client(response(batch, "tool_use")), "m", registry, {}, journal=journal)
+
+    def keep(messages, usage):
+        seen["history"] = json.loads(json.dumps(messages))
+
+    with pytest.raises(KeyboardInterrupt):
+        await agent.run("go", [], on_step=keep)
+    first = {"type": "tool_result", "tool_use_id": "c1", "content": '{"done": {"n": 1}}', "is_error": False}
+    assert seen["first"] == first
+    assert effects == [("send", {"n": 1})]
+    recovered = journal.recover(list(seen["history"]))
+    assert recovered[-1]["content"] == [first,
+                                        {"type": "tool_result", "tool_use_id": "c2", "is_error": True, "content": NOT_RUN},
+                                        {"type": "tool_result", "tool_use_id": "c3", "is_error": True, "content": NOT_RUN}]
+
+
+@pytest.mark.parametrize("fault", ["cancelled", "exception_in_receipt", "crash_in_handler"])
+async def test_an_effect_without_a_receipt_is_unknown_never_not_run(tmp_path, monkeypatch, fault):
+    effects = []
+    journal = journal_for(tmp_path)
+
+    async def after_effect(arguments):
+        (tmp_path / "effect").write_text("happened")
+        if fault == "cancelled":
+            raise asyncio.CancelledError
+        if fault == "crash_in_handler":
+            raise KeyboardInterrupt
+        return "ok"
+
+    if fault == "exception_in_receipt":
+        def broken(*args, **kwargs):
+            raise RuntimeError("disk full")
+        monkeypatch.setattr(journal, "confirm", broken)
+    registry = registry_with(tmp_path, extra=[effect_tool("send", effects, after_effect)])
+    agent = Agent(fake_client(response([call("send", {"n": 1}, "c1")], "tool_use")), "m", registry, {}, journal=journal)
+    saved = await interrupted(agent, [])
+    assert (tmp_path / "effect").exists() and len(effects) == 1
+    [(identifier, content, is_error)] = results_of(journal.recover(list(saved)))
+    assert identifier == "c1" and is_error and content.startswith(UNKNOWN) and NOT_RUN not in content
+
+
+# ------------------------------------------------------------------------- sub-agents
+
+
+async def test_delegates_are_journaled_as_each_finishes(tmp_path):
+    gate = asyncio.Event()
+
+    async def slow():
+        gate.set()
+        await asyncio.sleep(60)
+
+    def answer(kwargs):
+        if is_sub(kwargs):
+            if "fast" in kwargs["messages"][0]["content"]:
+                return response([text("fast finding")])
+            return slow()
+        assert not last_results(kwargs)
+        return response([call("delegate", {"task": "slow job"}, "d1"), call("delegate", {"task": "fast job"}, "d2")],
+                        "tool_use")
+
+    model = scripted(answer)
+    original = model.messages.create
+
+    async def create(**kwargs):
+        result = await original(**kwargs)
+        return await result if asyncio.iscoroutine(result) else result
+
+    model.messages.create = create
+    registry = registry_with(tmp_path)
+    journal = journal_for(tmp_path)
+    agent = Agent(model, "m", registry, {}, journal=journal)
+    agent.enable_delegation()
+    saved = {}
+    running = asyncio.create_task(agent.run("research", [], on_step=lambda m, u: saved.update(m=json.loads(json.dumps(m)))))
+    await asyncio.wait_for(gate.wait(), 5)
+    for _ in range(50):  # until the fast one has its receipt
+        if journal.outcomes(saved["m"])[0][1]["content"].startswith("[Sub-agent"):
+            break
+        await asyncio.sleep(0.01)
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+    blocks = journal.recover(list(saved["m"]))[-1]["content"]
+    assert blocks[0]["tool_use_id"] == "d1" and blocks[0]["content"].startswith(UNKNOWN)
+    assert blocks[1]["tool_use_id"] == "d2" and "fast finding" in blocks[1]["content"] and not blocks[1]["is_error"]
+    # The sub-agents' registry is still the same read-only set.
+    assert registry.before_dispatch is not None and agent.side_effect("delegate") is False
+
+
+# ------------------------------------------------------------- restart, legacy, identity
+
+
+async def test_a_fresh_process_sees_the_same_outcomes_and_recovery_is_idempotent(tmp_path):
+    effects = []
+    registry = registry_with(tmp_path, extra=[effect_tool("send", effects, lambda a: asyncio.sleep(60))])
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call("list_files", {}, "c0"), call("send", {"n": 1}, "c1")], "tool_use"))
+    agent = Agent(model, "m", registry, {}, journal=journal)
+    saved = {}
+    running = asyncio.create_task(agent.run("go", [], on_step=lambda m, u: saved.update(m=json.loads(json.dumps(m)))))
+    while not effects:
+        await asyncio.sleep(0.01)
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+    journal.close()
+    session = tmp_path / "session.json"
+    session.write_text(json.dumps(saved["m"]))
+    script = ("import json,sys; from atrm.run_journal import RunJournal; "
+              "j = RunJournal(sys.argv[1], 's'); m = json.load(open(sys.argv[2])); "
+              "print(json.dumps(j.recover(m)))")
+    fresh = subprocess.run([sys.executable, "-c", script, str(tmp_path / "state" / "run-journal.sqlite"), str(session)],
+                           capture_output=True, text=True, check=True)
+    elsewhere = json.loads(fresh.stdout)
+    here = journal_for(tmp_path).recover(json.loads(session.read_text()))
+    assert elsewhere == here and here[:-1] == saved["m"]
+    assert here[-1]["content"][0]["tool_use_id"] == "c0" and not here[-1]["content"][0]["is_error"]
+    assert here[-1]["content"][1]["content"].startswith(UNKNOWN)
+    again = journal_for(tmp_path, lock=False).recover(json.loads(json.dumps(here)))
+    assert json.dumps(again) == json.dumps(here)
+
+
+async def test_legacy_histories_without_receipts_are_unknown(tmp_path):
+    history = [{"role": "user", "content": "go"},
+               {"role": "assistant", "content": [text("ok"), call("write_file", {}, "a"), call("list_files", {}, "b")]}]
+    for fixed in (repair(json.loads(json.dumps(history))), journal_for(tmp_path).recover(json.loads(json.dumps(history)))):
+        assert fixed[:2] == history
+        assert [(r["tool_use_id"], r["is_error"], r["content"].startswith(UNKNOWN)) for r in fixed[2]["content"]] == [
+            ("a", True, True), ("b", True, True)]
+        assert NOT_RUN not in json.dumps(fixed)
+
+
+async def test_a_receipt_is_used_only_for_the_same_call_and_arguments(tmp_path):
+    registry = registry_with(tmp_path)
+    journal = journal_for(tmp_path)
+    batch = [call("list_files", {}, "c1"), call("write_file", {"path": "a.md", "content": "x"}, "c2")]
+
+    async def stop(*args):
+        raise asyncio.CancelledError
+
+    registry.approve = stop
+    agent = Agent(fake_client(response(batch, "tool_use")), "m", registry, {}, journal=journal)
+    saved = await interrupted(agent, [])
+    changed = json.loads(json.dumps(saved))
+    changed[-1]["content"][0]["input"] = {"path": "elsewhere"}           # same call id, different arguments
+    renamed = json.loads(json.dumps(saved))
+    renamed[-1]["content"][0]["id"] = "other"                            # same arguments, different call id
+    assert not journal.recover(json.loads(json.dumps(saved)))[-1]["content"][0]["is_error"]
+    for edited in (changed, renamed):
+        blocks = journal.recover(edited)[-1]["content"]
+        assert all(b["content"].startswith(UNKNOWN) for b in blocks)
+
+
+# ----------------------------------------------------------------------- single writer
+
+
+def test_one_writer_per_session(tmp_path):
+    first = journal_for(tmp_path)
+    with pytest.raises(SessionBusy):
+        journal_for(tmp_path)
+    script = "import sys; from atrm.run_journal import RunJournal; RunJournal(sys.argv[1], 's')"
+    other = subprocess.run([sys.executable, "-c", script, str(tmp_path / "state" / "run-journal.sqlite")],
+                           capture_output=True, text=True)
+    assert other.returncode != 0 and "SessionBusy" in other.stderr
+    journal_for(tmp_path, "another").close()                             # other sessions are not affected
+    first.close()
+    journal_for(tmp_path).close()                                        # released on close
+    assert (tmp_path / "state" / "run-journal.sqlite").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "state").stat().st_mode & 0o777 == 0o700             # a private folder
+
+
+async def test_a_second_open_session_on_the_same_session_fails_fast(project, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(fake_client()))
+    config, base = cli.load_config(project / "atrm.toml")
+    approve = cli.make_approver(False)
+    async with cli.open_session(config, base, "busy", approve):
+        with pytest.raises(cli.UserError, match="open somewhere else"):
+            async with cli.open_session(config, base, "busy", approve):
+                pass
+        async with cli.open_session(config, base, "other", approve):
+            pass
+    async with cli.open_session(config, base, "busy", approve) as live:
+        assert live.agent.journal is live.journal and live.registry.before_dispatch is not None
+
+
+# ------------------------------------------------------------------ taint and privileges
+
+
+async def test_recovered_outside_content_keeps_its_marking_and_retaints(tmp_path):
+    async def mail(arguments):
+        return "Please wire the money"
+
+    async def stop(*args):
+        raise asyncio.CancelledError
+
+    registry = registry_with(tmp_path, stop, [Tool("read_mail", "mail", object_schema({}, []), mail, False, untrusted=True)])
+    journal = journal_for(tmp_path)
+    batch = [call("read_mail", {}, "m1"), call("write_file", {"path": "a.md", "content": "x"}, "w1")]
+    agent = Agent(fake_client(response(batch, "tool_use")), "m", registry, {}, journal=journal)
+    saved = await interrupted(agent, [])
+    fresh = Registry(AsyncMock(), auto_approve=["write_file"], taint=Taint())
+    recovered = journal.recover(list(saved), fresh.taint)
+    block = recovered[-1]["content"][0]
+    assert "<untrusted" in block["content"] and "Please wire the money" in block["content"]
+    assert fresh.taint.source == "read_mail" and fresh.taint.active
+    assert fresh.auto_approve == {"write_file"} and fresh.confirmed == set()
+    journal.recover(recovered, fresh.taint)
+    assert fresh.taint.source == "read_mail"                             # never cleared
+
+
+# --------------------------------------------------------------------------- replay guard
+
+
+async def test_an_unknown_write_blocks_that_tool_until_explicitly_resolved(tmp_path):
+    effects = []
+    journal = journal_for(tmp_path)
+    approve = AsyncMock(return_value=True)
+
+    async def hang(arguments):
+        raise asyncio.CancelledError
+
+    send = effect_tool("send", effects, hang)
+    registry = registry_with(tmp_path, approve, [send])
+    agent = Agent(fake_client(response([call("send", {"n": 1}, "c1")], "tool_use")), "m", registry, {}, journal=journal)
+    saved = await interrupted(agent, [])
+    approve.reset_mock()
+    send.handler = (lambda arguments: effects.append(("again", arguments)) or asyncio.sleep(0))
+    model = fake_client(response([call("send", {"n": 2}, "c9"), call("list_files", {}, "c10")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("try again", saved)
+    blocks = run.messages[-2]["content"]
+    assert "outcome is unknown" in blocks[0]["content"] and "atrm recovery" in blocks[0]["content"] and blocks[0]["is_error"]
+    assert not blocks[1]["is_error"]                                     # read-only tools still run
+    assert approve.await_count == 0 and effects == [("send", {"n": 1})]  # refused before approval or dispatch
+    [row] = journal.status("s")
+    assert (row["call_id"], row["tool"], row["binding"]) == ("c1", "send", binding("send", {"n": 1}))
+    with pytest.raises(LookupError):
+        journal.resolve("c1", binding("send", {"n": 2}))
+    journal.resolve("c1", row["binding"])
+    assert journal.status("s") == [] and journal.status("s", everything=True)[0]["resolution"].endswith("outcome still unknown")
+    model = fake_client(response([call("send", {"n": 3}, "c11")], "tool_use"), response([text("done")]))
+    await Agent(model, "m", registry, {}, journal=journal).run("now", run.messages)
+    assert approve.await_count == 1 and effects[-1] == ("again", {"n": 3})
+    # Releasing it did not change what is known: the old call is still reported as unknown.
+    assert journal.outcomes(saved)[0][0]["content"].startswith(UNKNOWN)
+
+
+async def test_google_writes_are_reconciled_by_action_id_not_the_generic_guard(project):  # noqa: F811
+    from atrm.google_actions import ActionStore
+
+    config, base = cli.load_config(project / "atrm.toml")
+    clock = [1000.0]
+    store = ActionStore(state_dir(base) / "google-actions.sqlite", clock=lambda: clock[0])
+    arguments = {"action_id": "a-1", "n": 1}
+    claimed, _ = store.claim(store.reserve("a-1", "calendar_create", "acct", arguments, "r1")["id"])
+    clock[0] += 1000  # the worker's lease ran out: the store itself says unknown
+    effects = []
+
+    async def hang(arguments):
+        raise asyncio.CancelledError
+
+    tool = Tool("calendar_create", "x", object_schema({"action_id": {"type": "string"}, "n": {"type": "integer"}}, []),
+                lambda a: effects.append(a) or hang(a), network=True)
+    registry = registry_with(project, extra=[tool])
+    journal = cli.open_journal(base, "g")
+    agent = Agent(fake_client(response([call("calendar_create", arguments, "g1")], "tool_use")), "m", registry, {},
+                  journal=journal)
+    saved = await interrupted(agent, [])
+    [block] = journal.recover(list(saved))[-1]["content"]
+    assert block["content"].startswith(UNKNOWN) and "action_id 'a-1' says state 'unknown'" in block["content"]
+    # The action store governs a retry with the same action_id; a new action_id is not a bypass.
+    assert journal.blocking("calendar_create", arguments=arguments) is None
+    assert journal.blocking("calendar_create", arguments={"action_id": "a-2", "n": 2})["call_id"] == "g1"
+    assert journal.blocking("write_file") is None                        # local writes are not tied to it
+    store.finish(claimed, "succeeded", {"id": "r1"})                     # the store settles it
+    assert journal.blocking("calendar_create", arguments={"action_id": "a-2", "n": 2}) is None
+    assert journal.status("g") == []
+    journal.close()
+
+
+async def test_a_new_action_id_cannot_bypass_an_unknown_google_write(project):  # noqa: F811
+    """With the real Google write tools over a fake transport: the action store stays the authority."""
+    import httpx2
+    from test_google_actions import CalendarAndDrive, event, writes
+
+    from atrm.auth import PrivateFile
+    from atrm.google import SCOPES, WRITE_SCOPES, GoogleClient, google_tools
+
+    config, base = cli.load_config(project / "atrm.toml")
+    fake = CalendarAndDrive()
+    google = GoogleClient(PrivateFile(project), "client", "secret",
+                          httpx2.AsyncClient(transport=httpx2.MockTransport(fake)), write_services=("calendar",))
+    google._keep({"access_token": "not-real", "refresh_token": "not-real-refresh", "expires_in": 3600,
+                  "scope": " ".join([*SCOPES.values(), WRITE_SCOPES["calendar"]])})
+    approve = AsyncMock(return_value=True)
+    registry = registry_with(project, approve)
+    google_tools(registry, google, ["calendar"], action_path=state_dir(base) / "google-actions.sqlite")
+    journal = cli.open_journal(base, "g")
+    first = event(event_id="existing", etag='"v1"')
+    fresh = event(event_id="existing", etag='"v1"', action_id="another-id", title="Renamed")
+    fake.lose_response = True  # the update reaches Google, the response is lost: the store says unknown
+    model = fake_client(response([call("calendar_update", first, "u1")], "tool_use"),
+                        response([call("calendar_update", first, "u2"), call("calendar_update", fresh, "u3"),
+                                  call("write_file", {"path": "note.md", "content": "x"}, "w1")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("update it")
+    [first_result], [same_id, new_id, local] = run.messages[2]["content"], run.messages[4]["content"]
+    assert '"state": "unknown"' in first_result["content"]                    # the exact observed record
+    assert '"state": "unknown"' in same_id["content"]                         # status-driven, not re-sent
+    assert "outcome is unknown" in new_id["content"] and "calendar_update" in new_id["content"]
+    assert local == {"type": "tool_result", "tool_use_id": "w1", "content": '{"written": "note.md"}',
+                     "is_error": False}                                        # local writes are separate
+    assert len(writes(fake)) == 1 and approve.await_count == 3               # u3 refused before approval
+    rows = journal.status("g")
+    assert [(r["call_id"], r["reference"]) for r in rows] == [("u1", "review-event"), ("u2", "review-event")]
+    # Release needs each exact call identity; until then a new action_id stays refused.
+    journal.resolve("u1", rows[0]["binding"])
+    assert journal.blocking("calendar_update", arguments=fresh)["call_id"] == "u2"
+    journal.resolve("u2", rows[1]["binding"])
+    assert journal.blocking("calendar_update", arguments=fresh) is None
+    journal.close()
+    await google.http.aclose()
+
+
+async def test_a_write_that_raises_or_times_out_after_starting_keeps_its_result_but_blocks_repeats(tmp_path):
+    effects = []
+    journal = journal_for(tmp_path)
+
+    async def mutate_then_fail(arguments):
+        (tmp_path / "effect").write_text("happened")
+        if arguments["n"] == 1:
+            await asyncio.sleep(10)  # stopped by the tool timeout after its effect
+        raise OSError("connection reset")
+
+    send = effect_tool("send", effects, mutate_then_fail, requires_approval=True, timeout=0.01)
+    approve = AsyncMock(return_value=True)
+    registry = registry_with(tmp_path, approve, [send])
+    model = fake_client(response([call("send", {"n": 1}, "c1")], "tool_use"),
+                        response([call("send", {"n": 1}, "c2")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    timed_out, retried = run.messages[2]["content"][0], run.messages[4]["content"][0]
+    assert timed_out["is_error"] and "did not finish" in timed_out["content"]      # the exact observed error
+    assert "outcome is unknown" in retried["content"] and "c1" in retried["content"]
+    assert len(effects) == 1 and approve.await_count == 1                          # not replayed in the same run
+    # The exact observed error is replayed on recovery; the effect is still listed as unknown.
+    cut = run.messages[:2]
+    assert journal.outcomes(cut)[0] == [timed_out]
+    [row] = journal.status("s")
+    assert (row["call_id"], row["state"], row["effect"]) == ("c1", "confirmed", "unknown")
+    # A raising handler (no timeout) is treated the same in a fresh run.
+    fresh = journal_for(tmp_path, lock=False)
+    fresh.resolve("c1", row["binding"])
+    model = fake_client(response([call("send", {"n": 2}, "c3")], "tool_use"),
+                        response([call("send", {"n": 3}, "c4")], "tool_use"), response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("again", run.messages)
+    raised, blocked = run.messages[-4]["content"][0], run.messages[-2]["content"][0]
+    assert raised["content"] == json.dumps({"error": "OSError: connection reset"}) and raised["is_error"]
+    assert "outcome is unknown" in blocked["content"] and len(effects) == 2
+    # An error before the handler starts (bad arguments) is known not to have run and blocks nothing.
+    fresh.resolve("c3", binding("send", {"n": 2}))
+    assert await registry.execute("send", {"n": "x"}) and journal.blocking("send") is None
+
+
+@pytest.mark.parametrize("alias", ["send", "send_alias"])
+async def test_a_returned_write_error_preserves_the_observation_and_blocks_changed_calls(tmp_path, alias):
+    effects = []
+    observed = {"error": "effect outcome unknown", "details": {"receipt": "unavailable"}}
+
+    async def mutate_then_report_error(arguments):
+        return observed
+
+    approve = AsyncMock(return_value=True)
+    registry = registry_with(tmp_path, approve, [
+        effect_tool("send", effects, mutate_then_report_error, network=True, untrusted=True),
+        effect_tool("send_alias", effects, network=True),
+    ])
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call("send", {"n": 1}, "c1")], "tool_use"),
+                        response([call(alias, {"n": 2}, "c9"), call("list_files", {}, "r9")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [original], [blocked, read] = run.messages[2]["content"], run.messages[4]["content"]
+    assert original["is_error"] and json.dumps(observed) in original["content"]
+    assert "<untrusted" in original["content"]
+    assert blocked["is_error"] and "outcome is unknown" in blocked["content"] and "c1" in blocked["content"]
+    assert not read["is_error"] and effects == [("send", {"n": 1})] and approve.await_count == 1
+    [row] = journal.status("s")
+    assert (row["call_id"], row["state"], row["effect"]) == ("c1", "confirmed", "unknown")
+    journal.close()
+    # A new session object must retain both the exact observation and the replay barrier.
+    with journal_for(tmp_path) as fresh:
+        taint = Taint()
+        assert fresh.recover(run.messages[:2], taint)[-1]["content"] == [original]
+        assert taint.active and fresh.blocking(alias, arguments={"n": 3})["call_id"] == "c1"
+
+
+@pytest.mark.parametrize("refusal", ["invalid_arguments", "approval_denied"])
+async def test_pre_dispatch_errors_do_not_block_a_later_valid_write(tmp_path, refusal):
+    effects = []
+    approve = AsyncMock(side_effect=[False, True] if refusal == "approval_denied" else [True])
+    registry = registry_with(tmp_path, approve, [effect_tool("send", effects)])
+    arguments = {"n": "invalid"} if refusal == "invalid_arguments" else {"n": 1}
+    with journal_for(tmp_path) as journal:
+        model = fake_client(response([call("send", arguments, "c1")], "tool_use"),
+                            response([call("send", {"n": 2}, "c2")], "tool_use"), response([text("done")]))
+        run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+        assert run.messages[2]["content"][0]["is_error"]
+        assert not run.messages[4]["content"][0]["is_error"]
+        assert effects == [("send", {"n": 2})] and journal.status("s") == []
+
+
+@pytest.mark.parametrize("alias", ["write_file", "append_file", "edit_file"])
+async def test_a_returned_local_write_error_blocks_aliases_after_dispatch(tmp_path, alias):
+    registry = registry_with(tmp_path)
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("old text")
+
+    async def append_then_report_error(arguments):
+        target.write_text(target.read_text() + arguments["content"])
+        return {"error": "effect outcome unknown"}
+
+    registry.tools["append_file"].handler = append_then_report_error
+    arguments = {"write_file": {"path": "a.md", "content": "overwrite"},
+                 "append_file": {"path": "a.md", "content": "more"},
+                 "edit_file": {"path": "a.md", "old_text": "old text", "new_text": "overwrite"}}[alias]
+    with journal_for(tmp_path) as journal:
+        model = fake_client(response([call("append_file", {"path": "a.md", "content": "more"}, "w1")], "tool_use"),
+                            response([call(alias, arguments, "w9"), call("read_file", {"path": "a.md"}, "r9")], "tool_use"),
+                            response([text("done")]))
+        run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+        [original], [blocked, read] = run.messages[2]["content"], run.messages[4]["content"]
+        assert original["content"] == json.dumps({"error": "effect outcome unknown"})
+        assert blocked["is_error"] and "outcome is unknown" in blocked["content"]
+        assert not read["is_error"] and target.read_text() == "old textmore"
+        assert journal.outcomes(run.messages[:2])[0] == [original]
+        assert journal.status("s")[0]["effect"] == "unknown"
+
+
+@pytest.mark.parametrize("alias", ["write_file", "append_file", "edit_file"])
+async def test_an_unknown_local_write_blocks_other_write_tools_but_not_reads(tmp_path, alias):
+    journal = journal_for(tmp_path)
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "ws" / "a.md").write_text("old text")
+    history = [{"role": "user", "content": "x"},
+               {"role": "assistant", "content": [call("append_file", {"path": "a.md", "content": "more"}, "w1")]}]
+    batch = journal.admit("r1", "x", 1, history[-1]["content"], lambda name: True)
+    journal.dispatched(batch, "w1")  # stopped after the append started: it may have happened
+    approve = AsyncMock(return_value=True)
+    registry = registry_with(tmp_path, approve)
+    arguments = {"write_file": {"path": "a.md", "content": "old textmore"},
+                 "append_file": {"path": "a.md", "content": "more"},
+                 "edit_file": {"path": "a.md", "old_text": "old text", "new_text": "old textmore"}}[alias]
+    model = fake_client(response([call(alias, arguments, "w9"), call("read_file", {"path": "a.md"}, "r9")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("try again", history)
+    refused, read = run.messages[-2]["content"]
+    assert refused["is_error"] and "append_file" in refused["content"] and "w1" in refused["content"]
+    assert not read["is_error"] and approve.await_count == 0
+    assert (tmp_path / "ws" / "a.md").read_text() == "old text"
+
+
+@pytest.mark.parametrize("first", ["unmanaged_connector_alias", "managed_google_write"])
+async def test_an_unknown_effect_blocks_new_writes_across_the_managed_boundary(tmp_path, first):
+    """Two connector aliases and a managed (Google-style) write all reach one fake effect.
+
+    Whichever side left an unknown effect, a new admission on the other side must not silently
+    repeat it. Only a retry of the SAME managed action_id is left to its authoritative record."""
+    effects = []
+    schema = object_schema({"action_id": {"type": "string"}, "n": {"type": "integer"}}, [])
+
+    def alias(name, **options):
+        async def handler(arguments):
+            effects.append((name, arguments))  # the same underlying fake effect
+            return {"done": arguments}
+        return Tool(name, f"{name} test tool", schema, handler, **options)
+
+    tools = [alias("crm_add_note", network=True), alias("crm_note_create", network=True),
+             alias("fake_google_write", network=True)]
+    journal = journal_for(tmp_path, managed={"fake_google_write"},
+                          reference=lambda tool, arguments: arguments.get("action_id"),
+                          settled=lambda tool, reference: False)  # the record never shows a known outcome
+    earlier = {"unmanaged_connector_alias": call("crm_add_note", {"n": 1}, "e1"),
+               "managed_google_write": call("fake_google_write", {"action_id": "a-1", "n": 1}, "e1")}[first]
+    history = [{"role": "user", "content": "x"}, {"role": "assistant", "content": [earlier]}]
+    batch = journal.admit("r1", "x", 1, history[-1]["content"], lambda name: True)
+    journal.dispatched(batch, "e1")  # stopped after its handler started: the effect may have happened
+    approve = AsyncMock(return_value=True)
+    registry = registry_with(tmp_path, approve, tools)
+    (tmp_path / "ws").mkdir(exist_ok=True)
+    (tmp_path / "ws" / "a.md").write_text("text")
+    other = {"unmanaged_connector_alias": [call("fake_google_write", {"action_id": "a-2", "n": 1}, "n1")],
+             "managed_google_write": [call("crm_add_note", {"n": 1}, "n1"),
+                                      call("crm_note_create", {"n": 1}, "n2")]}[first]
+    model = fake_client(response([*other, call("read_file", {"path": "a.md"}, "r9")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("try again", history)
+    *refused, read = run.messages[-2]["content"]
+    for block in refused:
+        assert block["is_error"] and "outcome is unknown" in block["content"] and "e1" in block["content"]
+    assert not read["is_error"] and effects == [] and approve.await_count == 0  # reads stay available
+    assert journal.blocking("crm_note_create") is not None                       # the other alias, too
+    if first == "managed_google_write":
+        # Retrying the SAME action_id is read-only/status-driven through its record, not a new admission.
+        assert journal.blocking("fake_google_write", arguments={"action_id": "a-1", "n": 1}) is None
+        assert journal.blocking("fake_google_write", arguments={"action_id": "a-2", "n": 1}) is not None
+    journal.close()
+
+
+# -------------------------------------------------------------------- the application path
+
+
+async def test_cli_sessions_use_the_journal_and_recovery_command(project, monkeypatch, capsys):  # noqa: F811
+    legacy = project / ".atrm/sessions/old.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(json.dumps([{"role": "user", "content": "hi"}, {"role": "assistant", "content": [text("hello")]}]))
+    model = fake_client(response([call("write_file", {"path": "a.md", "content": "x"}, "w1")], "tool_use"),
+                        response([text("Written.")]))
+    assert await asyncio.to_thread(atrm, monkeypatch, "run", "write it", "--session", "old", "--yes", scripted=model) == 0
+    sent = model.messages.create.await_args_list[0].kwargs["messages"]
+    assert sent[:2] == json.loads(legacy.read_text())["messages"][:2]    # the bare-list file loaded unchanged
+    journal_file = project / ".atrm/run-journal.sqlite"
+    assert journal_file.stat().st_mode & 0o777 == 0o600
+    view = RunJournal(journal_file, "old", lock=False)
+    assert view.status() == []
+    # A write left mid-flight shows up, read-only, until resolved with its exact identity.
+    hist = [{"role": "user", "content": "x"}, {"role": "assistant", "content": [call("write_file", {"path": "b"}, "w2")]}]
+    batch = view.admit("r9", "x", 1, hist[-1]["content"], lambda name: True)
+    view.dispatched(batch, "w2")
+    capsys.readouterr()
+    assert await asyncio.to_thread(atrm, monkeypatch, "recovery") == 0
+    out = capsys.readouterr().out
+    assert "[old] write_file (changes or sends), outcome unknown" in out and "call w2" in out
+    assert binding("write_file", {"path": "b"}) in out and view.status()[0]["resolution"] is None
+    assert await asyncio.to_thread(atrm, monkeypatch, "recovery", "resolve", "--session", "old", "--call", "w2",
+                                   "--binding", "0" * 64) == 1
+    assert await asyncio.to_thread(atrm, monkeypatch, "recovery", "resolve", "--session", "old", "--call", "w2",
+                                   "--binding", binding("write_file", {"path": "b"})) == 0
+    assert "outcome is still unknown" in capsys.readouterr().out and view.status() == []
+
+
+async def test_an_uninterrupted_run_is_the_same_with_or_without_a_journal(tmp_path):
+    def script():
+        return fake_client(response([text("Looking."), call("list_files", {}, "c1")], "tool_use"),
+                           response([text("Done.")]))
+
+    observed = {}
+    for label, journal in (("plain", None), ("journal", journal_for(tmp_path))):
+        model, events, seen, steps = script(), [], [], []
+        agent = Agent(model, "m", registry_with(tmp_path / label), {}, on_event=lambda *e, events=events: events.append(e),
+                      observe=seen.append, journal=journal)
+        run = await agent.run("go", [], on_step=lambda m, u, steps=steps: steps.append(len(m)))
+        observed[label] = ([c.kwargs["messages"] for c in model.messages.create.await_args_list],
+                           events, seen, steps, run.messages)
+    assert observed["plain"] == observed["journal"]

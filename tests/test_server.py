@@ -271,6 +271,9 @@ async def test_a_saved_conversation_is_replayed_listed_and_can_be_deleted(projec
             ("two", "Hello there", 1), ("one", "When is the renewal call?", 1)]
 
     # A new server, as after a restart: the conversations are still there and one can be continued.
+    # The old server shuts down first, as a restart would: one session has one writer at a time.
+    for thread in list(app.state.threads.values()):
+        await thread.close()
     again = fake_client(response([text("Still Thursday.")]))
     monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(again))
     config, base = cli.load_config(project / "atrm.toml")
@@ -374,7 +377,8 @@ async def test_stop_ends_the_work_on_the_server_and_the_conversation_carries_on(
         assert kinds(again)[-1] == "RUN_FINISHED" and "RUN_ERROR" not in kinds(again)
         shown = json.dumps(await connect(client, "t"))
         assert "Summarise my notes and briefs" in shown and "Stopped before this was finished." in shown
-        assert "Interrupted before this ran" in shown                                              # the two sub-agent calls are closed off
+        # The two sub-agent calls had started when they were cut off: closed off as unknown, not as never run.
+        assert shown.count("Outcome unknown") == 2 and "Interrupted before this ran" not in shown
 
 
 async def test_a_task_stopped_before_its_first_reply_is_still_in_the_conversation(project, monkeypatch):  # noqa: F811

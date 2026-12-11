@@ -131,6 +131,7 @@ It runs on your machine. Sessions, memory and working files are plain files unde
 - [Every setting](docs/reference.md#settings) and [how the code is organised](docs/reference.md#how-it-works)
 - [Development and tests](docs/reference.md#development)
 - [Recovery for Calendar and Drive actions](docs/google-actions.md)
+- [Interrupted runs and tool-call recovery](docs/run-recovery.md)
 
 ## Meeting-brief quality evaluation development
 

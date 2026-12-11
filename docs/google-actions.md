@@ -69,6 +69,15 @@ another sign-in. This is conservative across token rotation: inspect prior exter
 state before starting a replacement action. Payloads and outcomes in the ledger
 may contain private event/file content; protect and retain this local state accordingly.
 
+## Interrupted runs
+
+If a run stops while a Google write is in progress, the [run journal](run-recovery.md) reports the
+call's outcome as unknown together with what this action store says for its `action_id`. The action
+store stays the only record of Google effects. Retrying with the same `action_id` is decided by this
+store; a Google write with a new `action_id` is refused while an earlier Google write in the same
+session is `executing`, `unknown` or `needs_review` here, until it is inspected and released with
+`atrm recovery resolve`. Inspect with `google_action_status` and retry only with the same `action_id`.
+
 ## Verified behavior
 
 Mocked tests cover approval denial, explicit scopes, lost responses after commit,
