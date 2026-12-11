@@ -626,7 +626,7 @@ class Live:
         save_session(name, history, tainted=self.taint.source)
         self.note(f"History summarised to save space. The full transcript is in {name.name}.")
 
-    async def ask(self, task, skill=None, compact_first=False):
+    async def ask(self, task, skill=None, compact_first=False, *, completion=None):
         """Run one task in this session: summarise first if the history is long, save after every
         step, and leave a one-line record of the run in memory."""
         spent = Usage()
@@ -643,7 +643,8 @@ class Live:
             self.save(history, usage.context_tokens)
 
         try:
-            result = await self.agent.run(task, self.messages, skill, on_step=keep)
+            result = await self.agent.run(task, self.messages, skill, on_step=keep,
+                                          **({"completion": completion} if completion is not None else {}))
         except BaseException as stopped:
             # Stopped part-way: carry on from what was saved, not from before the task began.
             self.messages, self.context_tokens = load_session(self.state)

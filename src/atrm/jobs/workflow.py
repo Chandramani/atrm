@@ -1,6 +1,8 @@
 """Shared local workflow for the offline CLI and approval-controlled agent tools."""
 
 import json
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..tools import Taint
@@ -66,6 +68,35 @@ class Workflow:
                                    "returned_jobs": len(result["jobs"]), "truncated": total > limit}
         return result
 
+    def verified_export(self, name, limit=None):
+        """Capture once, rank once, export once, then observe exact bytes and persist proof."""
+        from .verification import Snapshot, save_receipt
+
+        check_limit(limit)
+        path = self.file(name)
+        contract = {"requested_output": str(name), "workspace": str(self.workspace),
+                    "output": str(path.relative_to(self.workspace)), "limit": limit}
+        with Store(self.database) as store, store.db:
+            store.db.execute("BEGIN")
+            inputs = store.logical_inputs()
+            as_of = datetime.now(UTC)
+        report = shortlist(Snapshot(inputs), now=as_of)
+        if limit is not None:
+            total = len(report["jobs"])
+            report["jobs"] = report["jobs"][:limit]
+            report["selection"] = {"limit": limit, "total_jobs": total,
+                                   "returned_jobs": len(report["jobs"]), "truncated": total > limit}
+        # Preserve the generated snapshot before handing it to the writer.
+        captured = json.loads(json.dumps(report, ensure_ascii=False))
+        saved = self._save(path, report)
+        receipt = save_receipt(self, contract, captured, inputs, as_of.isoformat())
+        return {**report, "export": saved, "completion": receipt}
+
+    def recheck_verification(self, identifier):
+        from .verification import recheck
+
+        return recheck(self, identifier)
+
     def pipeline(self):
         with Store(self.database) as store:
             return {"jobs": [{**{k: job[k] for k in ("id", "stage", "reason")},
@@ -87,6 +118,10 @@ class Workflow:
         """Write an already computed report to a path previously checked by `file`."""
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.taint.mark(str(path.relative_to(self.workspace)), strict=True)
-        path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-        path.chmod(0o600)
+        path = self.file(str(path.relative_to(self.workspace)))
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.truncate(0)
+            output.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         return {"saved": str(path), "jobs": len(result["jobs"])}
