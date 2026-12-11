@@ -6,6 +6,7 @@ result exists (`confirmed`). After an interruption the three states mean:
 
 - admitted: the handler was never started. The call did not run.
 - confirmed: the stored result is what the call returned, word for word.
+- unobserved: legacy history without a receipt; neither dispatch nor result was observed.
 - dispatched, or no record at all: the outcome is unknown. The call may have had its effect.
 - confirmed with an unknown effect: the handler started and then raised, timed out or returned an
   error. The model saw that exact error, and it is replayed exactly, but the error is not evidence
@@ -212,7 +213,7 @@ class RunJournal:
         """An earlier call in this session that a new call to `name` could silently repeat, or None.
 
         Only side-effecting tools are guarded, and only by unresolved calls whose effect is unknown.
-        For an ordinary write that means dispatched without a result (calls still in flight in
+        For an ordinary write that means unobserved legacy history, dispatched without a result (calls still in flight in
         `exclude_run` aside), or returned an error, raised or timed out after its handler started.
         For a managed tool (a Google write) its own authoritative record decides: the call stays open
         while that record does not show a known outcome.
@@ -228,7 +229,7 @@ class RunJournal:
         """
         with self.tx() as db:
             rows = db.execute("SELECT * FROM calls WHERE session=? AND side_effect=1 AND resolution IS NULL "
-                              "AND (state='confirmed' OR (state='dispatched' AND run IS NOT ?)) "
+                              "AND (state IN ('confirmed','unobserved') OR (state='dispatched' AND run IS NOT ?)) "
                               "ORDER BY created DESC", (self.session, exclude_run)).fetchall()
         managed = name in self.managed
         reference = self._reference(name, arguments) if managed and arguments is not None else None
@@ -240,7 +241,7 @@ class RunJournal:
                     continue  # the same action_id: its record decides, read-only
                 if self._unsettled_managed(row):
                     return dict(row)
-            elif row["state"] == "dispatched" or row["effect"] == "unknown":
+            elif row["state"] in ("dispatched", "unobserved") or row["effect"] == "unknown":
                 if managed and row["tool"] in LOCAL_WRITES:
                     continue  # a Google write cannot repeat a workspace file write
                 return dict(row)
@@ -293,10 +294,51 @@ class RunJournal:
             note = f"Its action record could not be read ({type(exc).__name__})."
         return note or ""
 
-    def recover(self, messages, taint=None):
+    def migrate_legacy(self, messages, side_effect=None):
+        """Persist uncertainty from application-produced legacy pending/repair histories.
+
+        No dispatch or result was observed. Deterministic identities retain releases on reopen;
+        matching receipts, including admitted and confirmed calls, always take precedence.
+        Without a trusted classifier all tools are conservative.
+        """
+        for index, message in enumerate(messages):
+            calls = trailing_calls([message])
+            if not calls:
+                continue
+            if index == len(messages) - 1:
+                candidates = calls
+            else:
+                following = messages[index + 1]
+                content = following.get("content")
+                repairs = {b.get("tool_use_id") for b in content
+                           if isinstance(b, dict) and b.get("type") == "tool_result"
+                           and b.get("is_error") is True and isinstance(b.get("content"), str)
+                           and (b["content"] == NOT_RUN or b["content"].startswith(UNKNOWN))
+                           } if following.get("role") == "user" and isinstance(content, list) else set()
+                candidates = [c for c in calls if c["id"] in repairs]
+            if not candidates:
+                continue
+            rows = self._batch_rows(calls)
+            key, now = batch_key(calls), self.clock()
+            existing = next(iter(rows.values()), None)
+            run, step = (existing["run"], existing["step"]) if existing else ("legacy-" + key, 0)
+            with self.tx() as db:
+                for position, call in enumerate(calls):
+                    if call not in candidates or call["id"] in rows:
+                        continue
+                    db.execute("INSERT OR IGNORE INTO calls "
+                               "(session, run, step, batch, position, call_id, tool, binding, side_effect, "
+                               "state, created, updated, reference) VALUES (?,?,?,?,?,?,?,?,?,'unobserved',?,?,?)",
+                               (self.session, run, step, key, position, call["id"], call["name"],
+                                binding(call["name"], call["input"]),
+                                int(bool(side_effect(call["name"])) if side_effect else True), now, now,
+                                self._reference(call["name"], call["input"])))
+
+    def recover(self, messages, taint=None, side_effect=None):
         """Close a trailing unanswered batch with one complete result message. Earlier messages are
         never changed. Outside content in a recovered result re-taints the session; nothing here
         clears taint or grants approval."""
+        self.migrate_legacy(messages, side_effect)
         blocks, sources = self.outcomes(messages)
         if blocks:
             messages.append({"role": "user", "content": blocks})
@@ -308,9 +350,9 @@ class RunJournal:
     def status(self, session=None, everything=False):
         """Calls whose outcome is unknown (and, with `everything`, those a user released). Read-only.
 
-        That is: dispatched without a result; side-effecting calls whose handler returned an error, raised or timed out
+        That is: unobserved legacy calls; dispatched without a result; side-effecting calls whose handler returned an error, raised or timed out
         after starting; and managed calls whose authoritative record does not show a known outcome."""
-        query = ("SELECT * FROM calls WHERE (state='dispatched' OR (state='confirmed' AND side_effect=1 "
+        query = ("SELECT * FROM calls WHERE (state IN ('dispatched','unobserved') OR (state='confirmed' AND side_effect=1 "
                  "AND (effect='unknown' OR reference IS NOT NULL)))")
         params = []
         if not everything:
@@ -329,9 +371,9 @@ class RunJournal:
         """Whether a call's outcome is unknown as far as this journal and its authority can tell.
 
         For a managed tool the authoritative record decides, whatever state the journal holds."""
-        if row["tool"] in self.managed and row["side_effect"] and row["state"] in ("dispatched", "confirmed"):
+        if row["tool"] in self.managed and row["side_effect"] and row["state"] in ("dispatched", "confirmed", "unobserved"):
             return self._unsettled_managed(row)
-        if row["state"] == "dispatched":
+        if row["state"] in ("dispatched", "unobserved"):
             return True
         if row["state"] != "confirmed" or not row["side_effect"]:
             return False

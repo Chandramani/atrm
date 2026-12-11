@@ -273,13 +273,13 @@ class Agent:
     def side_effect(self, name):
         """Whether a tool can change something or send something."""
         tool = self.registry.tools.get(name)
-        return bool(tool and (tool.requires_approval or tool.network))
+        return tool is None or bool(tool.requires_approval or tool.network)
 
     def recover(self, messages):
         """Close an interrupted history: from the journal when there is one, honestly otherwise."""
         if self.journal is None:
             return repair(messages)
-        return self.journal.recover(messages, self.registry.taint)
+        return self.journal.recover(messages, self.registry.taint, self.side_effect)
 
     def guard(self, call):
         """A refusal when this side-effecting call could repeat an earlier one whose outcome is
@@ -291,7 +291,8 @@ class Agent:
         if not earlier:
             return None
         return {"error": f"Not run: an earlier {earlier['tool']} call in this session (call {earlier['call_id']}) "
-                         "was interrupted or failed after it started, and its outcome is unknown. It may already "
+                         "has an unknown outcome: no observation was recorded, or it was interrupted or failed. "
+                         "Its outcome is unknown. It may already "
                          "have taken effect. Do not retry it another way; tell the user to inspect it with "
                          f"`atrm recovery --session {self.journal.session}` and resolve it before {call['name']} "
                          "can run."}

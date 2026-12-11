@@ -15,6 +15,7 @@ and moves through three states:
 |---|---|---|
 | `admitted` | the model's batch of calls is received, before anything runs | **Did not run.** The handler was never started (for example, stopped at the approval question). |
 | `dispatched` | just after approval, immediately before the handler starts | **Outcome unknown.** It may have taken effect. |
+| `unobserved` | legacy pending call or synthetic repair has no matching receipt | **Outcome unknown.** Neither dispatch nor a result was observed. |
 | `confirmed` | as soon as that call's result exists | **Result known.** The exact result the model would have seen is stored. |
 
 Results are stored one call at a time: a finished call is durable before the next call in the same
@@ -39,13 +40,19 @@ Validation errors and approval refusals before dispatch do not create this barri
 Google writes, the existing action record remains authoritative even when a handler reports an error.
 
 Conversations saved before the journal existed, or with no matching record, get "outcome unknown".
+Before another write or CLI compaction, recovery persists an idempotent `unobserved` barrier with the
+exact session, call id and binding. This also covers old synthetic `Interrupted before this ran. It did
+not complete.` results without a matching receipt: their text is preserved, but is not evidence of no
+effect. Matching admitted and confirmed receipts remain authoritative. Known read-only tools use the
+current registry classification; unknown or unavailable old tools are conservative. Release uses the
+same inspection and exact-identity workflow below and survives reopening.
 Earlier messages are never rewritten. A recovered result from outside content keeps its untrusted
 marking and taints the session again; recovery never clears taint, never adds to allowlists or
 "always" answers, and never runs anything.
 
 ## Unknown writes block a repeat
 
-While a call that can change or send something has an unknown outcome (interrupted after it
+While a call that can change or send something has an unknown outcome (unobserved legacy call, interrupted after it
 started, or returned an error, raised or timed out after it started), every new call in that session to a
 tool that can change or send something is refused before any approval is asked, with a pointer to
 `atrm recovery`. This applies under any call id and across tools, because `write_file`, `append_file`
@@ -91,3 +98,6 @@ are independent. The lock is released when the session closes or the process end
   `network`). An MCP tool wrongly declared read-only is treated as safe to repeat.
 - Recovery covers the last unanswered step of a conversation. Unresolved calls remain listed by
   `atrm recovery` and keep blocking writes even after the history is summarised.
+
+The supported migration boundary is application-produced legacy pending and synthetic repair
+histories. This is not a claim of protection against arbitrary manually forged transcripts.

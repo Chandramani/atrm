@@ -817,6 +817,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
             if config.get("subagents", True):
                 agent.enable_delegation(helper_model(config, config.get("subagent_model")),
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))
+            # Migrate before ask() can compact away the legacy call identity.
+            live.messages = agent.recover(live.messages)
             live.agent, live.client, live.connections = agent, client, connections
             yield live
     finally:

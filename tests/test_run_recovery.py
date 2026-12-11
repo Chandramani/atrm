@@ -642,3 +642,154 @@ async def test_an_uninterrupted_run_is_the_same_with_or_without_a_journal(tmp_pa
         observed[label] = ([c.kwargs["messages"] for c in model.messages.create.await_args_list],
                            events, seen, steps, run.messages)
     assert observed["plain"] == observed["journal"]
+
+
+@pytest.mark.parametrize("repair_text", [None, NOT_RUN, UNKNOWN], ids=["pending", "old_not_run", "unknown_repair"])
+async def test_missing_legacy_receipts_block_allowlisted_replay(tmp_path, repair_text):
+    effects = []
+    approve = AsyncMock(side_effect=AssertionError("recovery must not ask for approval"))
+    registry = registry_with(tmp_path, approve, [effect_tool("crm_add_note", effects, network=True)])
+    registry.auto_approve.add("crm_add_note")
+    history = [{"role": "user", "content": "synthetic task"},
+               {"role": "assistant", "content": [call("crm_add_note", {"n": 1}, "old")]}]
+    if repair_text:
+        history.append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "old", "is_error": True, "content": repair_text}]})
+    original = json.loads(json.dumps(history))
+    with journal_for(tmp_path) as journal:
+        model = fake_client(response([call("crm_add_note", {"n": 1}, "new"),
+                                      call("list_files", {}, "read")], "tool_use"), response([text("done")]))
+        run = await Agent(model, "m", registry, {}, journal=journal).run("continue", history)
+        blocked, read = run.messages[-2]["content"]
+        assert blocked["is_error"] and "outcome is unknown" in blocked["content"]
+        assert not read["is_error"] and effects == []
+        approve.assert_not_awaited()
+        assert run.messages[:len(original)] == original
+        [row] = journal.status("s")
+        assert (row["session"], row["call_id"], row["tool"], row["state"], row["effect"]) == (
+            "s", "old", "crm_add_note", "unobserved", None)
+        assert row["binding"] == binding("crm_add_note", {"n": 1})
+        with journal.tx() as db:
+            assert db.execute("SELECT block FROM calls WHERE call_id='old'").fetchone()[0] is None
+    for _ in range(2):
+        with journal_for(tmp_path) as journal:
+            journal.recover(json.loads(json.dumps(original)), side_effect=lambda name: True)
+            assert journal.status("s") == [row]  # inspection and reopen do not alter evidence
+    with journal_for(tmp_path, "other") as other, pytest.raises(LookupError):
+        other.resolve("old", row["binding"])
+    with journal_for(tmp_path) as journal:
+        with pytest.raises(LookupError):
+            journal.resolve("old", binding("crm_add_note", {"n": 2}))
+        journal.resolve("old", row["binding"])
+    with journal_for(tmp_path) as journal:
+        journal.recover(original)
+        assert journal.status("s") == []
+        assert journal.status("s", everything=True)[0]["resolution"].endswith("outcome still unknown")
+        assert journal.blocking("crm_add_note") is None
+
+
+@pytest.mark.parametrize("old_tool,blocked", [("list_files", False), ("retired_tool", True)])
+async def test_legacy_classification_uses_registry_and_unknown_is_conservative(tmp_path, old_tool, blocked):
+    effects = []
+    registry = registry_with(tmp_path, extra=[effect_tool("crm_add_note", effects, network=True)])
+    registry.auto_approve.add("crm_add_note")
+    history = [{"role": "assistant", "content": [call(old_tool, {}, "old")]}]
+    with journal_for(tmp_path) as journal:
+        model = fake_client(response([call("crm_add_note", {"n": 1}, "new")], "tool_use"), response([text("done")]))
+        run = await Agent(model, "m", registry, {}, journal=journal).run("continue", history)
+        assert run.messages[-2]["content"][0]["is_error"] is blocked
+        assert len(effects) == (0 if blocked else 1)
+        assert journal.status("s")[0]["side_effect"] == int(blocked)
+
+
+@pytest.mark.parametrize("state", ["admitted", "confirmed"])
+def test_legacy_repair_text_does_not_override_authoritative_receipts(tmp_path, state):
+    calls = [call("crm_add_note", {"n": 1}, "old")]
+    history = [{"role": "assistant", "content": calls}]
+    block = {"type": "tool_result", "tool_use_id": "old", "is_error": True, "content": NOT_RUN}
+    with journal_for(tmp_path) as journal:
+        batch = journal.admit("r", "task", 1, calls, lambda name: True)
+        if state == "confirmed":
+            journal.confirm(batch, "old", block)
+        journal.recover(history + [{"role": "user", "content": [block]}])
+        assert journal.outcomes(history)[0] == [block]
+        assert journal.status() == [] and journal.blocking("crm_add_note") is None
+        with journal.tx() as db:
+            assert [r[0] for r in db.execute("SELECT state FROM calls")] == [state]
+
+
+async def test_cli_migrates_legacy_before_compaction(project, monkeypatch):  # noqa: F811
+    history = [{"role": "assistant", "content": [call("crm_add_note", {"n": 1}, "old")]}]
+    saved = project / ".atrm/sessions/legacy.json"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(json.dumps(history))
+    effects = []
+    original = cli.local_tools
+
+    def tools(registry, *args):
+        original(registry, *args)
+        registry.add(effect_tool("crm_add_note", effects, network=True))
+        registry.auto_approve.add("crm_add_note")
+
+    monkeypatch.setattr(cli, "local_tools", tools)
+    config, base = cli.load_config(project / "atrm.toml")
+    model = fake_client(response([call("crm_add_note", {"n": 1}, "new")], "tool_use"), response([text("done")]))
+    monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(model))
+    approve = AsyncMock(side_effect=AssertionError("must not approve recovery"))
+
+    async def compacted(*args, **kwargs):
+        with cli.open_journal(base, "legacy", lock=False) as view:
+            assert view.status("legacy")[0]["state"] == "unobserved"
+        return [{"role": "user", "content": "synthetic summary"}]
+
+    monkeypatch.setattr(cli, "compact", compacted)
+    async with cli.open_session(config, base, "legacy", approve) as live:
+        await live.ask("continue", compact_first=True)
+    assert effects == []
+    approve.assert_not_awaited()
+
+
+async def test_legacy_google_call_uses_local_action_lookup_without_duplicate(project):  # noqa: F811
+    from atrm.google_actions import ActionStore
+
+    _, base = cli.load_config(project / "atrm.toml")
+    store = ActionStore(state_dir(base) / "google-actions.sqlite")
+    arguments = {"action_id": "a-legacy", "n": 1}
+    claimed, _ = store.claim(store.reserve("a-legacy", "calendar_create", "fake-account", arguments, "r")["id"])
+    store.finish(claimed, "succeeded", {"id": "synthetic-event"})
+    dispatches = []
+
+    async def lookup(arguments):
+        record = store.status(arguments["action_id"])
+        if record["state"] != "succeeded":
+            dispatches.append(arguments)
+        return {"action": record}
+
+    tool = Tool("calendar_create", "fake managed tool", object_schema({"action_id": {"type": "string"}, "n": {"type": "integer"}}, []),
+                lookup, network=True)
+    registry = registry_with(project, extra=[tool])
+    registry.auto_approve.add("calendar_create")
+    history = [{"role": "assistant", "content": [call("calendar_create", arguments, "old")]}]
+    with cli.open_journal(base, "legacy") as journal:
+        model = fake_client(response([call("calendar_create", arguments, "new")], "tool_use"), response([text("done")]))
+        run = await Agent(model, "m", registry, {}, journal=journal).run("continue", history)
+        assert "succeeded" in run.messages[1]["content"][0]["content"]
+        assert not run.messages[-2]["content"][0]["is_error"]
+        assert dispatches == [] and journal.status("legacy") == []
+
+
+def test_legacy_missing_receipt_in_batch_preserves_other_receipts(tmp_path):
+    calls = [call("crm_add_note", {"n": n}, f"c{n}") for n in range(3)]
+    history = [{"role": "assistant", "content": calls}]
+    observed = {"type": "tool_result", "tool_use_id": "c0", "is_error": False, "content": "synthetic receipt"}
+    with journal_for(tmp_path) as journal:
+        batch = journal.admit("r", "task", 1, calls, lambda name: True)
+        journal.confirm(batch, "c0", observed)
+        with journal.tx() as db:
+            db.execute("DELETE FROM calls WHERE call_id='c2'")
+        recovered = journal.recover(history)
+        assert recovered[-1]["content"][:2] == [observed, {
+            "type": "tool_result", "tool_use_id": "c1", "is_error": True, "content": NOT_RUN}]
+        assert recovered[-1]["content"][2]["content"].startswith(UNKNOWN)
+        assert [(r["call_id"], r["state"]) for r in journal.status()] == [("c2", "unobserved")]
+        assert journal.recover(recovered) == recovered
