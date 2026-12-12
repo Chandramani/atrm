@@ -157,3 +157,19 @@ The tests drive the full loop with a scripted model: approvals, the allowlist, w
 A GitHub Actions workflow is in `ci/github-actions.yml`. To enable it, copy it to `.github/workflows/ci.yml`.
 
 References: [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [Anthropic tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview).
+
+### Native-engine result and context accounting
+
+Codex commentary is streamed separately from its final answer. Structured helper results
+(quarantine readers, delegation and history summaries) parse only that final answer; commentary
+is never prepended to JSON. Older app-server events without a phase use the latest message.
+
+Claude Code context tracking includes fresh input, cached reads, cache creation and output from
+the latest reported assistant request. Older CLI streams that report only cumulative usage use
+that total as a conservative context bound, so automatic history compaction can still trigger.
+This context bound does not add tokens to the reported usage totals or invent a subscription bill.
+
+Claude Code sign-in detection uses the same environment as execution: API-key and alternate-cloud
+routing variables are excluded from the child process without changing the calling shell. Readiness
+requires a `claude.ai` account login on the first-party provider. API-key-only or unknown authentication
+is not advertised as subscription access. Sign in with `claude auth login`, then refresh the status.
