@@ -115,7 +115,10 @@ def reported_usage(response, cache_requested, searches_requested):
         if not _int(value):
             return None, "the provider's usage was malformed"
         found[key] = value
-    searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", None)
+    tool_use = getattr(usage, "server_tool_use", None)
+    searches = getattr(tool_use, "web_search_requests", None)
+    if searches_requested and getattr(tool_use, "authoritative", True) is False:
+        searches = None  # derived by an adapter from the reply's content, not a billed count
     if searches is None and searches_requested:
         # Searches were allowed but the usage carries no search count, whether the field is empty or
         # absent. Billed searches are never inferred from the reply's content blocks: only a count the

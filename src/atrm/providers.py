@@ -154,14 +154,19 @@ def arguments_of(raw):
     return arguments
 
 
-def usage_of(prompt, completion, cached, searches=0, reported=True):
+def usage_of(prompt, completion, cached, searches=0, reported=True, searches_reported=False):
     """Token counts in Anthropic's terms: cached input is counted apart from the rest.
 
     `reported` is False when the provider's reply carried no usable counts. The numbers are then
-    zeros for display only; a request budget treats such usage as unknown, never as zero."""
+    zeros for display only; a request budget treats such usage as unknown, never as zero.
+    `searches_reported` is False when the search count was derived from the reply's content (its
+    search items or queries) rather than reported by the provider as billed: the count is then kept
+    for display, but a request budget treats it as unknown."""
     return SimpleNamespace(input_tokens=max(prompt - cached, 0), output_tokens=completion,
                            cache_read_input_tokens=cached, cache_creation_input_tokens=0,
-                           server_tool_use=SimpleNamespace(web_search_requests=searches), reported=reported)
+                           server_tool_use=SimpleNamespace(web_search_requests=searches,
+                                                           authoritative=searches_reported),
+                           reported=reported)
 
 
 def counted(used, *keys):

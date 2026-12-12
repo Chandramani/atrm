@@ -19,7 +19,9 @@ This is a **local conservative spending guard, not a provider-enforced billing l
   the full reservation stays charged (`uncertain` or `failed`). If the policy has token or spend caps,
   the budget stops. Unknown usage is never counted as zero. A request that allowed web search
   settles only from a search count the provider adapter reports; a missing count is unknown, and
-  searches are never inferred from the reply's content.
+  searches are never inferred from the reply's content. The OpenAI Responses and Gemini adapters
+  only derive a count from the reply's search items or queries (kept for the unbudgeted usage
+  display), so with a budget a search-enabled request through them keeps its reservation and stops.
 - If a reply reports more than its reservation, that is recorded as an overrun and the budget stops.
 - Requests are refused before they are sent in these cases: a cap would be exceeded, the deadline has
   passed, the model has no `[budget.models."<id>"]` entry, or the request needs a rate you have not set

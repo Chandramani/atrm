@@ -593,3 +593,37 @@ async def test_an_adapter_search_count_inferred_from_absent_result_items_is_not_
     assert row["state"] != "settled"
     summary = budget.summary()
     assert summary["used"]["searches"] == 3 and summary["state"] == "stopped"
+
+
+@pytest.mark.parametrize("adapter", ["openai_responses", "gemini_grounding"])
+async def test_an_adapter_search_count_derived_from_present_result_items_is_not_settled_as_billed(tmp_path, adapter):
+    """Even when the reply does carry search items (or grounding queries), the OpenAI and Gemini adapters
+    only count them from the reply's content; that is not a billed search count. The budget must not
+    settle on that derived count: it refuses before dispatch, or keeps the reservation and stops. The
+    unbudgeted display still shows the derived count as before."""
+    budgets = ledger(tmp_path, max_requests=5, max_spend=1.0)
+    budget = budgets.open()
+    if adapter == "openai_responses":
+        reply = {"output": [{"type": "web_search_call"},
+                            {"type": "message", "content": [{"type": "output_text", "text": "an answer"}]}],
+                 "usage": {"input_tokens": 200, "output_tokens": 40}}
+        assert providers.from_responses(reply).usage.server_tool_use.web_search_requests == 1
+        fake = FakeOpenAI(reply)
+        client = client_for(fake, max_retries=0)
+    else:
+        reply = gemini("an answer", tokens=(200, 40), grounding={"webSearchQueries": ["q"]})
+        assert providers.from_gemini(reply, {}).usage.server_tool_use.web_search_requests == 1
+        fake = FakeGemini(reply)
+        client = providers.GeminiClient(api_key="g", max_retries=0,
+                                        http=httpx2.AsyncClient(transport=httpx2.MockTransport(fake)))
+    search = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+    async with client:
+        try:
+            await budget.create(client, "web_research", **request(tools=[search]))
+        except BudgetError:
+            assert fake.requests == []                          # refused before anything was sent
+            return
+    row = charges(budgets.path)[0]
+    assert row["state"] != "settled" and row["actual"] is None
+    summary = budget.summary()
+    assert summary["used"]["searches"] == 3 and summary["state"] == "stopped"
