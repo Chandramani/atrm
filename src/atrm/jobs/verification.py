@@ -6,6 +6,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from ..revisions import LocalRevisions
 from ..verification import VerificationResult
 from .contracts import digest
 from .store import Store
@@ -40,7 +41,8 @@ def inspect_artifact(workflow, contract, expected_digest):
                                   {"output": contract["output"]})
     try:
         path = workflow.file(contract["output"])
-        content = path.read_bytes()
+        content, observation = LocalRevisions(workflow.workspace).capture(
+            path.relative_to(workflow.workspace))
     except ValueError:
         return VerificationResult("failed", "Artifact path no longer satisfies workspace restrictions",
                                   {"output": contract["output"]})
@@ -49,7 +51,7 @@ def inspect_artifact(workflow, contract, expected_digest):
                                   {"output": contract["output"], "error_type": type(exc).__name__})
     actual = hashlib.sha256(content).hexdigest()
     evidence = {"output": contract["output"], "sha256": actual, "bytes": len(content),
-                "observed_at": observed_time()}
+                "observed_at": observed_time(), "observation": observation}
     if actual != expected_digest:
         return VerificationResult("failed", "Artifact bytes differ from the captured report", evidence)
     return VerificationResult("verified", "Exact captured shortlist bytes observed at the contracted path", evidence)

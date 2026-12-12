@@ -8,6 +8,7 @@ max_tokens = 16000                 # longest single reply
 
 # Actions that run without asking. Everything else that changes something asks first, and is
 # refused when there is no terminal to ask in (cron, pipes). Reading never asks.
+require_local_revisions = false   # require observed revisions for existing-file local edits
 auto_approve_tools = []            # for example ["write_file", "append_file"]
 
 # Mail, shared documents and other outside content can carry text written to steer an AI.

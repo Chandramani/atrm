@@ -14,9 +14,12 @@ result exists (`confirmed`). After an interruption the three states mean:
   so the call still blocks repeats like a dispatched one.
 
 An exception or a cancellation is never taken to mean "no effect". The one exception is narrow:
-a builtin workspace file tool rejecting its arguments in host code before any write (bad or hidden
-path, oversize content, edit_file's unreadable target or non-unique old_text) is confirmed as a
-settled error, not an unknown effect. Result fields such as "effect": "none" are never proof. The journal is local to one
+a builtin workspace file tool rejecting its arguments in host code before any user file changes
+(bad or hidden path, oversize content, edit_file's unreadable target or non-unique old_text, and on
+the revisioned path a stale expected_revision, the host strict-mode refusal or a read-only target)
+is confirmed as a settled error, not an unknown effect. That claim covers user files only: the
+internal .atrm-write.lock and journal metadata may still be touched. Errors after mkdir or during
+the atomic replace stay unknown. Result fields such as "effect": "none" are never proof. The journal is local to one
 machine and one writer per session (a file lock). It is not distributed fencing and it does not
 make remote execution exactly-once: an unknown outcome stays unknown until someone inspects it.
 """

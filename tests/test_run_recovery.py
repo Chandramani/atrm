@@ -798,9 +798,11 @@ def test_legacy_missing_receipt_in_batch_preserves_other_receipts(tmp_path):
 # --------------------------------------------------------------------- known pre-write rejections
 
 def tree(root):
-    """Every path under root except the journal's state folder, with file contents."""
+    """Every path under root except the journal's state folder and the internal writer lock, with
+    file contents. The no-effect claim is about user files only; .atrm-write.lock is host metadata."""
     return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else None)
-            for p in sorted(root.rglob("*")) if p.relative_to(root).parts[0] != "state"}
+            for p in sorted(root.rglob("*"))
+            if p.relative_to(root).parts[0] != "state" and str(p.relative_to(root)) != "ws/.atrm-write.lock"}
 
 
 REJECTIONS = {
@@ -1016,3 +1018,93 @@ async def test_completion_verification_is_separate_from_journal_outcomes(tmp_pat
         else:
             assert fresh.blocking("write_file") is None
     assert len(checks) == 1
+
+
+async def observed(registry, path):
+    result = await registry.execute("read_file", {"path": path})
+    assert "error" not in result
+    return result["observation"]
+
+
+@pytest.mark.parametrize("refusal", ["stale_revision", "strict_mode", "not_writable"])
+async def test_a_revisioned_pre_write_refusal_is_settled_and_the_lock_stays_internal(tmp_path, refusal):
+    registry = Registry(AsyncMock(return_value=True))
+    local_tools(registry, tmp_path / "ws", require_revisions=refusal == "strict_mode")
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("same unique same")
+    arguments = {"path": "a.md", "old_text": "unique", "new_text": "x"}
+    if refusal != "strict_mode":
+        arguments["expected_revision"] = await observed(registry, "a.md")
+    if refusal == "stale_revision":
+        target.write_text("changed elsewhere")
+    elif refusal == "not_writable":
+        target.chmod(0o444)
+    expected = {"stale_revision": "ValueError: Stale revision or different workspace, path or scope binding",
+                "strict_mode": "ValueError: Host strict mode requires expected_revision for existing-file edits",
+                "not_writable": "PermissionError: File is no longer writable"}[refusal]
+    before = tree(tmp_path)
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call("edit_file", arguments, "e1")], "tool_use"),
+                        response([call("write_file", {"path": "b.md", "content": "later"}, "w1")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [rejected], [later] = run.messages[2]["content"], run.messages[4]["content"]
+    assert rejected["is_error"] and rejected["content"] == json.dumps({"error": expected})
+    assert not later["is_error"] and later["content"] == json.dumps({"written": "b.md"})
+    after = tree(tmp_path)
+    assert after.pop("ws/b.md") == b"later" and after == before       # user files unchanged
+    assert not list((tmp_path / "ws").rglob(".atrm-write-*"))          # no temporary file left
+    assert (tmp_path / "ws" / ".atrm-write.lock").exists()             # only the internal lock is touched
+    hidden = json.dumps({"error": "ValueError: Hidden paths are not accessible"})
+    for name, args in [("read_file", {"path": ".atrm-write.lock"}),
+                       ("write_file", {"path": ".atrm-write.lock", "content": "x"})]:
+        assert json.dumps(await registry.execute(name, args)) == hidden
+    listing, found = await registry.execute("list_files", {}), await registry.execute("search_files", {"query": "atrm"})
+    assert "error" not in json.dumps([listing, found]) and ".atrm-write" not in json.dumps([listing, found])
+    assert journal.status("s") == [] and journal.blocking("edit_file") is None
+    journal.close()
+    with journal_for(tmp_path) as fresh:
+        assert fresh.outcomes(run.messages[:2])[0] == [rejected]
+        assert fresh.status("s") == [] and fresh.blocking("write_file") is None
+
+
+@pytest.mark.parametrize("failure", ["recheck_after_mkdir", "atomic_replace"])
+async def test_a_revisioned_failure_after_mkdir_stays_unknown(tmp_path, monkeypatch, failure):
+    from atrm.revisions import LocalRevisions
+
+    registry = registry_with(tmp_path)
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("old text")
+    reference = await observed(registry, "a.md")
+    require, calls = LocalRevisions.require, []
+
+    def changed_before_recheck(self, name, expected):
+        calls.append(name)
+        if len(calls) == 2:                     # another writer changes the file after mkdir
+            target.write_text("changed elsewhere")
+        return require(self, name, expected)
+
+    def fail(*args):
+        raise OSError("synthetic replacement failure")
+
+    if failure == "recheck_after_mkdir":
+        monkeypatch.setattr(LocalRevisions, "require", changed_before_recheck)
+        expected = "ValueError: Stale revision or different workspace, path or scope binding"
+    else:
+        monkeypatch.setattr("atrm.revisions.os.replace", fail)
+        expected = "OSError: synthetic replacement failure"
+    arguments = {"path": "a.md", "content": "new", "expected_revision": reference}
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call("write_file", arguments, "w1")], "tool_use"),
+                        response([call("append_file", {"path": "b.md", "content": "x"}, "w2")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [original], [blocked] = run.messages[2]["content"], run.messages[4]["content"]
+    assert original["is_error"] and original["content"] == json.dumps({"error": expected})
+    assert blocked["is_error"] and "outcome is unknown" in blocked["content"] and "w1" in blocked["content"]
+    assert not (tmp_path / "ws" / "b.md").exists() and not list((tmp_path / "ws").rglob(".atrm-write-*"))
+    [row] = journal.status("s")
+    assert (row["call_id"], row["state"], row["effect"]) == ("w1", "confirmed", "unknown")
+    journal.close()
+    with journal_for(tmp_path) as fresh:
+        assert fresh.blocking("edit_file", arguments={"path": "a.md", "old_text": "o", "new_text": "x"})["call_id"] == "w1"

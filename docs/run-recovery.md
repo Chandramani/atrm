@@ -54,9 +54,15 @@ marking and taints the session again; recovery never clears taint, never adds to
 
 One kind of error after dispatch is known to have changed nothing: the builtin workspace file tools
 (`write_file`, `append_file`, `edit_file`) refusing their arguments in ATRM's own code before any
-directory is created or file opened. That covers a path that escapes the workspace or is hidden,
+user file or directory is changed. That covers a path that escapes the workspace or is hidden,
 content over the size limit, and for `edit_file` a target that cannot be read or an `old_text` that
-matches zero or several times. The call is still an error: the model sees, and recovery replays, the
+matches zero or several times. On both the legacy and the revisioned write path it also covers a
+stale or mismatched `expected_revision`, the host strict-mode refusal (`require_revisions`) and a
+target that is no longer writable, all checked before any directory is created.
+
+"Changed nothing" means no workspace user data changed. ATRM's own metadata may still be touched:
+the internal writer lock `.atrm-write.lock` in the workspace root is created and locked before these
+checks run, and the journal records the call. That lock file is hidden from the file tools. The call is still an error: the model sees, and recovery replays, the
 exact text (for example `ValueError: old_text must match exactly once; it matches 0 times`) with
 `is_error` true. But the receipt is settled, so it is not listed by `atrm recovery` and does not
 block a later write, in that run or after reopening.
@@ -68,8 +74,10 @@ Limits of this distinction:
   plugin handler, or by a builtin tool replaced at runtime, is still an unknown effect.
 - Fields in a returned result, such as `"effect": "none"`, are never authority: a returned error
   stays unknown whatever it says.
-- Any error after the first write (failing `mkdir`, `open` or `write`), a generic `ValueError` or
-  `OSError`, a timeout or a cancellation stays unknown.
+- Any error from the first `mkdir` onwards stays unknown: a failing `mkdir`, the `expected_revision`
+  recheck after it, and every failure of the atomic replace (temporary file write, ownership,
+  mode or extended-attribute copy, `os.replace`). So do a generic `ValueError` or `OSError`, a
+  timeout and a cancellation.
 - Existing journal rows are never reclassified: generic errors recorded before this change remain
   unknown until released with `atrm recovery resolve`.
 

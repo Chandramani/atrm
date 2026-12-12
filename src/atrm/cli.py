@@ -42,6 +42,7 @@ max_tokens = 16000                 # longest single reply
 
 # Actions that run without asking. Everything else that changes something asks first, and is
 # refused when there is no terminal to ask in (cron, pipes). Reading never asks.
+require_local_revisions = false   # require observed revisions for existing-file local edits
 auto_approve_tools = []            # for example ["write_file", "append_file"]
 
 # Mail, shared documents and other outside content can carry text written to steer an AI.
@@ -696,7 +697,9 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
                         egress_max_chars=config.get("egress_max_chars", 300),
                         log=ActionLog(state_dir(base) / "actions.log", name).record)
     taint = registry.taint
-    local_tools(registry, base / config.get("workspace", "workspace"), config.get("untrusted_paths", []))
+    local_options = {"require_revisions": True} if config.get("require_local_revisions", False) else {}
+    local_tools(registry, base / config.get("workspace", "workspace"),
+                config.get("untrusted_paths", []), **local_options)
     if skills:
         async def read_skill(arguments):
             return skills[arguments["name"]]["instructions"]
