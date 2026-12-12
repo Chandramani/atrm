@@ -136,7 +136,10 @@ scope and observation time. The text preview may be truncated or decoded with
 replacement characters; the digest covers the entire original byte sequence.
 Missing files, hidden paths, workspace escapes, stale bytes and changed bindings
 are rejected before content or taint changes. A changed revision needs a new
-observation. Rejections retain conservative unknown-effect journal handling.
+observation. A successful revisioned write, append or edit returns the new
+post-commit observation as `revision` (captured under the writer lock), which can
+be passed as the next `expected_revision`. Calls without `expected_revision` keep
+their legacy result shape. Rejections retain conservative unknown-effect journal handling.
 
 `read_file` with `expected_revision` rechecks current path access, scope and
 exact bytes before reusing local evidence. Host code can also use
@@ -154,7 +157,9 @@ Writes, appends and edits use private temporary files and atomic replacement.
 The new file keeps the existing permission mode, owner/group and, where the
 platform exposes them to Python, extended attributes; it gets a fresh
 modification time, as an ordinary write would, so `list_files` recency stays
-accurate. ACLs and file flags are not copied. Hard-link aliases retain the old
+accurate. ACLs and file flags are not copied. Some host Python builds (including
+common macOS builds) provide no `os.listxattr`; there, extended attributes are
+silently dropped by atomic replacement rather than causing a safe failure. Hard-link aliases retain the old
 inode. If ownership cannot be preserved (for example, an unprivileged user
 editing a group-writable file owned by another user), the write fails and the
 file is left unchanged; ATRM does not change the owner or fall back to an

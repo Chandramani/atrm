@@ -397,7 +397,10 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
                 revisions.require(args["path"], expected)
             revisions.replace(target, content)
             written(target, replaced=operation == "written")
-            return {operation: args["path"]}
+            if expected is None:
+                return {operation: args["path"]}  # Legacy result shape is unchanged.
+            # Captured under the writer lock, so it describes exactly the committed bytes.
+            return {operation: args["path"], "revision": revisions.capture(args["path"])[1]}
 
     async def write_file(args):
         return await mutate(args, "written")
