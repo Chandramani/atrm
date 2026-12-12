@@ -187,7 +187,7 @@ class Thread:
     def state(self):
         """What the bar above the conversation shows: the session's safety state, its tools and what it has used."""
         live, taint = self.live, self.live.taint
-        return {"session": self.name, "model": live.config["model"],
+        return {"session": self.name, "engine": live.config.get("engine", "api"), "model": live.config["model"],
                 "outside_content": taint.source, "private_data": taint.private,
                 "tools": copy.deepcopy(self.tools), "usage": dict(self.usage)}
 
@@ -220,7 +220,10 @@ class Thread:
             result = await self.live.ask(task, skill)
             used = result.usage
             cost = used.cost(self.live.pricing)
-            self.usage = {"steps": result.steps, "searches": used.searches,
+            self.usage = {"engine": self.live.config.get("engine", "api"),
+                          "accounting": "subscription usage; no API bill" if self.live.config.get("engine", "api") != "api" else "API token estimate",
+                          "usage_complete": getattr(self.live.agent, "usage_complete", True),
+                          "steps": result.steps, "searches": used.searches,
                           "input_tokens": used.input_tokens + used.cache_read_tokens + used.cache_write_tokens + used.side_input_tokens,
                           "cached_tokens": used.cache_read_tokens, "output_tokens": used.output_tokens + used.side_output_tokens,
                           "cost": round(cost, 4) if cost is not None else None, "status": result.status}
@@ -695,6 +698,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             cli.budget_policy({"budget": values["budget"]})
         except cli.UserError as error:
             raise settings.SettingsError(str(error)) from None
+        if config.get("engine", "api") != "api" and cli.budget_policy({"budget": values["budget"]}) is not None:
+            raise settings.SettingsError("API request budgets are unavailable with native engines; subscription limits still apply")
         if values["require_action_grants"] and not config.get("google"):
             raise settings.SettingsError("Configure Google before enabling exact Google action grants")
         document = tomlkit.parse(config_path.read_text())
@@ -758,9 +763,14 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
 
     # ----------------------------------------------------------------------- model
 
-    def model_status():
+    async def model_status():
+        from .local_engines import LOCAL, status
+
+        # Each local engine's install and sign-in state, checked without using any of its quota.
+        local = await asyncio.gather(*(status(name, config) for name in LOCAL))
         chosen = providers.provider_of(config)
-        return {"provider": chosen, "model": config["model"], "priced": cli.prices(config) is not None,
+        return {"engine": config.get("engine", "api"), "local_engines": dict(zip(LOCAL, local, strict=True)),
+                "provider": chosen, "model": config["model"], "priced": cli.prices(config) is not None,
                 "prices_are_for": (config.get("pricing") or {}).get("for_model") if cli.prices(config) is None else None,
                 "providers": [{"id": name, "name": entry["name"], "key": entry["key"],
                                "has_key": providers.has_key({"provider": name})}
@@ -773,8 +783,15 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         import os
 
         if request.method == "GET":
-            return JSONResponse(model_status())
+            return JSONResponse(await model_status())
         given = await request.json()
+        from .local_engines import ENGINES, status
+
+        engine = given.get("engine", "api")
+        if engine not in ENGINES:
+            raise settings.SettingsError(f"Choose one of: {', '.join(ENGINES)}.")
+        if engine != "api" and not str(given.get("model", "")).strip():
+            given["model"] = ENGINES[engine]["default_model"]
         chosen, name = given.get("provider"), " ".join(str(given.get("model", "")).split())
         if chosen not in providers.PROVIDERS:
             raise settings.SettingsError(f"Choose one of: {', '.join(providers.PROVIDERS)}.")
@@ -784,16 +801,25 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         key = str(given.get("api_key") or "").strip()
         if key and (len(key) > 400 or not re.fullmatch(r"[\x21-\x7e]+", key)):
             raise settings.SettingsError("That does not look like an API key.")
-        if not key and not providers.has_key({"provider": chosen}) and not (chosen == "openai" and config.get("base_url")):
+        if engine != "api" and key:
+            raise settings.SettingsError(f"{ENGINES[engine]['name']} uses its own sign-in, not an API key.")
+        if engine != "api":
+            native = await status(engine, config)
+            if not native["installed"] or not native["signed_in"]:
+                raise settings.SettingsError(native["message"])
+            if cli.budget_policy(config) is not None:
+                raise settings.SettingsError("Turn off the request budget first: it meters API requests and cannot "
+                                             f"meter {ENGINES[engine]['name']}'s. Your plan's own limits apply.")
+        if engine == "api" and not key and not providers.has_key({"provider": chosen}) and not (chosen == "openai" and config.get("base_url")):
             raise settings.SettingsError(f"There is no {entry['name']} API key yet. Paste one here, or add {entry['key']} to the .env file.")
         if any(thread.busy() for thread in threads.values()):
             raise settings.SettingsError("A conversation is in the middle of a task. Change the model when it has finished.")
         if key:
             settings.set_secret(base / ".env", entry["key"], key)
             os.environ[entry["key"]] = key
-        settings.save_model(config_path, chosen, name)
+        settings.save_model(config_path, chosen, name, engine=engine)
         await apply_settings()
-        return JSONResponse(model_status())
+        return JSONResponse(await model_status())
 
     # ---------------------------------------------------------------------- skills
 

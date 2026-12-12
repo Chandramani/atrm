@@ -2,7 +2,7 @@
 
 A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read Gmail, Calendar and Drive. You can separately enable approved Calendar and Drive actions; Gmail stays read-only.
 
-It is about 4,800 lines of Python with a command line, and a web interface of about 1,500 lines of React. You bring an API key for Anthropic, OpenAI or Gemini. Other sources and actions plug in through MCP servers.
+It is about 4,800 lines of Python with a command line, and a web interface of about 1,500 lines of React. You bring an API key for Anthropic, OpenAI or Gemini, or use Claude Code or Codex if you are already signed in to one. Other sources and actions plug in through MCP servers.
 
 ![A new chat in the web interface: conversations in a sidebar and four things to try](docs/web-ui-home.jpg)
 
@@ -42,6 +42,8 @@ atrm init                       # writes atrm.toml, .env and workspace/notes/sam
 ```
 
 The command is `atrm`. The previous `anton` and `soa` commands remain compatibility aliases.
+
+No API key? If Claude Code or Codex is installed and signed in, run `atrm init --engine claude-code` (or `--engine codex`) instead and skip the key: see [using Claude Code or Codex](docs/reference.md#without-an-api-key-claude-code-or-codex).
 
 Put your key in `.env` (`ANTHROPIC_API_KEY=...`), then check the setup. To use OpenAI or Gemini instead, see [model providers](docs/reference.md#model-providers). `--live` makes one small call to the model:
 

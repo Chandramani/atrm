@@ -37,6 +37,8 @@ CORE_TOOLS = ("list_files", "read_file", "search_files", "write_file", "append_f
 CONFIG_TEMPLATE = """\
 # ATRM settings. Paths are relative to this file.
 provider = "anthropic"             # or "openai" or "gemini", with that provider's key in .env and one of its models below
+# No API key? Use a coding agent you are already signed in to instead: engine = "claude-code"
+# (model "sonnet", "opus" or "haiku") or engine = "codex" (a ChatGPT model). `atrm init --engine ...` sets this.
 model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
 skills_dir = "skills"              # your own skills; four are built in
@@ -281,12 +283,17 @@ def usage_line(run, pricing):
     return line + (f" · ${cost:.3f}" if cost is not None else "")
 
 
-def init(folder):
+def init(folder, engine="api"):
     folder = Path(folder)
     created = []
     config = default_config_path(folder)
     if not config.exists():
-        config.write_text(CONFIG_TEMPLATE)
+        text = CONFIG_TEMPLATE
+        if engine != "api":
+            from .local_engines import ENGINES
+            text = re.sub(r'^model = .*$', f'engine = "{engine}"                # runs on your {ENGINES[engine]["name"]} sign-in; no API key\n'
+                          f'model = "{ENGINES[engine]["default_model"]}"', text, count=1, flags=re.M)
+        config.write_text(text)
         created.append(config.name)
     env = folder / ".env"
     if not env.exists():
@@ -301,7 +308,10 @@ def init(folder):
         created.append("workspace/notes/sample.md")
     (folder / "skills").mkdir(exist_ok=True)
     print("Created: " + ", ".join(created) if created else "Nothing to create: already set up.")
-    print("Next: put your key in .env, then run `atrm doctor --live`.")
+    if engine == "api":
+        print("Next: put your key in .env, then run `atrm doctor --live`.")
+    else:
+        print("Next: run `atrm doctor --live` to check the engine is installed and signed in. No API key is needed.")
 
 
 def load_config(path):
@@ -310,6 +320,9 @@ def load_config(path):
         raise UserError(f"No settings file at {path}. Run `atrm init` in this folder first, "
                         "or pass --config.")
     config = tomllib.loads(path.read_text())
+    from .local_engines import ENGINES
+    if config.get("engine", "api") not in ENGINES:
+        raise UserError(f"engine in {path.name} must be one of: {', '.join(ENGINES)}.")
     if "model" not in config:
         raise UserError(f"{path.name} has no `model`. Add one, for example model = \"claude-sonnet-5-5\".")
     try:
@@ -324,6 +337,13 @@ def load_config(path):
 
 
 def need_key(base, config):
+    if config.get("engine", "api") != "api":
+        from .local_engines import find_executable
+        try:
+            find_executable(config["engine"], config)
+        except providers.ModelError as error:
+            raise UserError(str(error)) from None
+        return
     entry = providers.PROVIDERS[providers.provider_of(config)]
     if not providers.has_key(config) and not (config.get("base_url") and entry["key"] == "OPENAI_API_KEY"):
         raise UserError(f"No {entry['name']} API key found. Put {entry['key']}=your-key in "
@@ -332,6 +352,9 @@ def need_key(base, config):
 
 def model_client(config, max_retries=2, **options):
     """The client for the configured provider. Each has `messages.create` with Anthropic's arguments."""
+    if config.get("engine", "api") != "api":
+        from .local_engines import client_for
+        return client_for(config)
     chosen = providers.provider_of(config)
     if chosen == "openai":
         return providers.OpenAIClient(base_url=config.get("base_url") or None, max_retries=max_retries, **options)
@@ -358,11 +381,15 @@ def research_model(config):
 def helper_model(config, name):
     """A smaller model for a helper, or None for the main model. One left over from another
     provider, as after switching provider in the page, is not used."""
+    if config.get("engine", "api") != "api":
+        return None
     return None if not name or providers.belongs_elsewhere(name, providers.provider_of(config)) else name
 
 
 def prices(config):
     """The prices to work out a run's cost with, or None when they are another model's."""
+    if config.get("engine", "api") != "api":
+        return None
     pricing = config.get("pricing")
     if pricing and pricing.get("for_model") not in (None, config["model"]):
         return None
@@ -488,9 +515,16 @@ async def doctor(args):
         print(f"{'ok  ' if ok else 'FAIL'} {label:<10} {text}")
 
     report("config", True, str(base / Path(args.config).name))
-    entry = providers.PROVIDERS[providers.provider_of(config)]
-    has_key = providers.has_key(config) or bool(config.get("base_url") and entry["key"] == "OPENAI_API_KEY")
-    report("key", has_key, f"found, for {entry['name']}" if has_key else f"not set: add {entry['key']} to {base / '.env'}")
+    if config.get("engine", "api") != "api":
+        from .local_engines import status
+        engine = await status(config["engine"], config)
+        has_key = engine["installed"] and engine["signed_in"]
+        report("engine", has_key, f"{engine['name']} at {engine['path']}: {engine['message']}"
+               if engine["installed"] else engine["message"])
+    else:
+        entry = providers.PROVIDERS[providers.provider_of(config)]
+        has_key = providers.has_key(config) or bool(config.get("base_url") and entry["key"] == "OPENAI_API_KEY")
+        report("key", has_key, f"found, for {entry['name']}" if has_key else f"not set: add {entry['key']} to {base / '.env'}")
     workspace = base / config.get("workspace", "workspace")
     files = sum(1 for p in workspace.rglob("*") if p.is_file()) if workspace.is_dir() else 0
     report("workspace", True, f"{workspace} ({files} files)")
@@ -847,6 +881,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
     restore_taint(taint, journal.outcomes(messages)[1])
     compact_at = config.get("compact_at_tokens", 150000)
     policy = budget_policy(config)
+    if policy is not None and config.get("engine", "api") != "api":
+        raise UserError("API request budgets cannot enforce native engine requests. Disable [budget] before selecting a local engine; subscription limits still apply.")
     budgets = BudgetLedger(journal.path, name, policy) if policy is not None else None
     children = ChildJobs(journal.path, name)
     options = dict(client_options or {})
@@ -869,7 +905,10 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
             context += "\n\n" + ABOUT.format(
                 mcp=", ".join(f"{server} ({len(tools)} tools)" for server, tools in connections.connected.items()) or "none",
                 google=", ".join(google_services) or "none")
-            agent = Agent(
+            from .codex_engine import NativeAgent
+
+            agent_class = NativeAgent if config.get("engine", "api") != "api" else Agent
+            agent = agent_class(
                 client, config["model"], registry, skills, config.get("max_steps", 20),
                 config.get("max_tokens", 16000), context, trace,
                 memory=store.standing if store else (), memory_budget=config.get("memory_budget_tokens", 1500),
@@ -882,7 +921,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
             )
             if quarantine != "off":
                 agent.enable_reader()
-            if config.get("web_research", True):
+            # Web research uses the provider API's own search tool, which a local engine does not have.
+            if config.get("web_research", True) and config.get("engine", "api") == "api":
                 agent.enable_web_research(research_model(config),
                                           config.get("web_research_max_searches", 3))
             if config.get("subagents", True):
@@ -1136,7 +1176,7 @@ async def run(args):
 
         return await run_jobs(args)
     if args.command == "init":
-        return init(Path.cwd())
+        return init(Path.cwd(), args.engine)
     if args.command == "doctor":
         return await doctor(args)
     if args.command == "login":
@@ -1166,7 +1206,7 @@ async def run(args):
             return await retry_child_command(args, config, base)
         return recovery_command(args, base)
     if args.command == "ui":
-        need_key(base, config)
+        # Settings can establish model access before the first task.
         try:
             from .server import serve
         except ImportError:
@@ -1241,7 +1281,9 @@ def main(argv=None):
     from .jobs.cli import add_parser as add_jobs_parser
 
     add_jobs_parser(sub)
-    sub.add_parser("init", help="Create atrm.toml, .env and a sample workspace in this folder")
+    start = sub.add_parser("init", help="Create atrm.toml, .env and a sample workspace in this folder")
+    start.add_argument("--engine", choices=["api", "claude-code", "codex"], default="api",
+                       help="api: a provider API key in .env. claude-code or codex: use that tool's own sign-in, no key")
     check = sub.add_parser("doctor", help="Check the setup: settings, key, skills and MCP servers")
     check.add_argument("--live", action="store_true", help="also make one small call to the model")
     sub.add_parser("skills", help="List available skills")
