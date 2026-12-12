@@ -50,6 +50,29 @@ Earlier messages are never rewritten. A recovered result from outside content ke
 marking and taints the session again; recovery never clears taint, never adds to allowlists or
 "always" answers, and never runs anything.
 
+## Known pre-write rejections are settled
+
+One kind of error after dispatch is known to have changed nothing: the builtin workspace file tools
+(`write_file`, `append_file`, `edit_file`) refusing their arguments in ATRM's own code before any
+directory is created or file opened. That covers a path that escapes the workspace or is hidden,
+content over the size limit, and for `edit_file` a target that cannot be read or an `old_text` that
+matches zero or several times. The call is still an error: the model sees, and recovery replays, the
+exact text (for example `ValueError: old_text must match exactly once; it matches 0 times`) with
+`is_error` true. But the receipt is settled, so it is not listed by `atrm recovery` and does not
+block a later write, in that run or after reopening.
+
+Limits of this distinction:
+
+- It applies only to the handlers registered by the builtin workspace tools, and only to the
+  dedicated host exception raised at those checks. The same exception raised by a connector, MCP or
+  plugin handler, or by a builtin tool replaced at runtime, is still an unknown effect.
+- Fields in a returned result, such as `"effect": "none"`, are never authority: a returned error
+  stays unknown whatever it says.
+- Any error after the first write (failing `mkdir`, `open` or `write`), a generic `ValueError` or
+  `OSError`, a timeout or a cancellation stays unknown.
+- Existing journal rows are never reclassified: generic errors recorded before this change remain
+  unknown until released with `atrm recovery resolve`.
+
 ## Unknown writes block a repeat
 
 While a call that can change or send something has an unknown outcome (unobserved legacy call, interrupted after it
