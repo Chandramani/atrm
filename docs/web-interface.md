@@ -48,3 +48,46 @@ What he draws is limited on purpose:
 The drawing language is a reference of about 10,000 tokens. It is not in his prompt: he fetches it with a `drawing_guide` tool the first time he decides to draw in a conversation, so a conversation that only talks never pays for it. `present_results = false` turns drawing off. `npm run prompt` in `web/` regenerates the reference after changing the component library in `web/src/library.ts`.
 
 The server listens on your machine only, and every request must carry a token it issues at start-up and writes only into the page it serves, so another site open in your browser cannot drive the agent. The page connects straight to the local agent using CopilotKit's option for local use. To offer it to other people over a network, put the agent behind CopilotKit's runtime and add sign-in.
+
+## Workspace controls
+
+The sidebar includes dedicated pages for job search, memory, exact action approvals,
+recovery and budgets, and runtime controls. These call authenticated, allowlisted local
+APIs; they do not construct shell commands or delegate host approvals to the model.
+
+- **Job search:** inspect the profile and pipeline, set a profile or import a snapshot
+  from a workspace file, limit shortlists, export with verification, recheck receipts,
+  change stages, preview/execute collection plans and inspect resumable checkpoints.
+  Live source requests require the explicit checkbox. No application or outreach is sent.
+- **Memory:** inspect active records and provenance, add facts/procedures/episodes,
+  correct or forget a record, and inspect topic history. Fact expiry is optional.
+- **Action approvals:** inspect exact recorded payloads and grant versions, approve or
+  revoke that version, and reconcile uncertain creates through provider reads only.
+  A grant does not execute the write; revocation cannot undo an admitted effect.
+- **Recovery & budgets:** inspect uncertain calls, retained budget summaries and child
+  receipts. Releasing a call requires its exact binding and an explicit confirmation;
+  its outcome stays unknown. Retrying a delegated job explicitly permits another
+  model attempt with its normal durable budget and charges.
+- **Runtime controls:** inspect diagnostics, pause/resume new admissions, run offline
+  contracts, and prepare/evaluate/review/activate/rollback bounded step profiles.
+  A passing scripted contract set is not evidence of live-model quality.
+- **Settings:** manage model access, memory, generated views, revision requirements,
+  exact Google grants and request budgets. Settings preserve comments and refresh idle
+  sessions. Finish and reopen busy sessions to adopt changes. A request budget is a
+  local guard, not a provider-enforced billing limit.
+
+Receipts can be downloaded explicitly as JSON. Errors, unknown outcomes, missing
+accounting and unsupported states remain visible; a completed HTTP request is not
+presented as proof of an external effect. The existing token/origin protections apply
+to every new API. No credentials are returned by these controls.
+
+## UI dependencies
+
+CopilotKit is the main UI framework for AG-UI conversations, streaming, tool cards and
+approval interrupts. Workspace pages use ordinary React and shared styles. OpenUI is
+retained only as the lazily loaded renderer for the existing `present` tool's generated
+tables, charts and other structured views. It does not own navigation, settings or
+host approvals. Removing it would require replacing the existing generated-view
+language and component library; this update preserves that capability and protocol.
+Unused direct headless/state/schema dependencies have been removed. Some remain
+transitive dependencies of the two libraries.

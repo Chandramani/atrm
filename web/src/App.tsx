@@ -7,13 +7,15 @@ import {
   useDefaultRenderTool,
   useInterrupt,
 } from "@copilotkit/react-core/v2";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 import { type Connection, Connections } from "./connections";
 import { Google, type GoogleStatus } from "./google";
 import { Model, type ModelStatus } from "./model";
 import { type Skill, Skills } from "./skills";
+import { RuntimeSettings } from "./runtime-settings";
+import { WorkspacePanel } from "./workspace";
 import { applyTheme } from "./theme";
 
 const AGENT = "atrm";
@@ -97,7 +99,7 @@ async function call(path: string, method = "GET", body?: unknown) {
   return data;
 }
 
-type View = "skills" | "memory" | "connections" | "activity" | "settings";
+type View = "jobs" | "operations" | "recovery" | "grants" | "skills" | "memory" | "connections" | "activity" | "settings";
 
 // Small line drawings, so the page needs no icon package.
 const PATHS: Record<string, ReactNode> = {
@@ -172,6 +174,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
     void copilotkit.runAgent({ agent: live });
   };
   const [info, setInfo] = useState<Info>({});
+  const [infoError, setInfoError] = useState("");
   const [view, setView] = useState<View | null>(null);
   const [sidebar, setSidebar] = useState(() => !narrow());
   const [refresh, setRefresh] = useState(0);
@@ -180,13 +183,15 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   const [model, setModel] = useState<ModelStatus | undefined>();
   const [dark, toggleTheme] = useTheme();
   const thread = encodeURIComponent(threadId);
+  const scopedCall = useCallback((path: string, method?: string, body?: unknown) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body), [thread]);
+  const featureView = view && ["jobs", "memory", "operations", "recovery", "grants"].includes(view);
   const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length, live.messages.length > 0]);
 
   useEffect(() => {
     let cancelled = false;
     call(`/api/info?thread=${thread}`)
-      .then((data) => { if (!cancelled) setInfo(data); })
-      .catch(() => {});
+      .then((data) => { if (!cancelled) { setInfo(data); setInfoError(""); } })
+      .catch((error) => { if (!cancelled) setInfoError(error.message ?? "Could not load workspace information."); });
     call("/api/conversations")
       .then((data) => { if (!cancelled) setConversations(data.conversations ?? []); })
       .catch(() => { if (!cancelled) setConversations((known) => known ?? []); });
@@ -261,12 +266,12 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
                 Outside content read · {String(state.outside_content).split(",")[0]}
               </span>
             ) : (
-              <span className="atrm-pill atrm-pill-ok">Only your own data so far</span>
+              <span className="atrm-pill atrm-pill-ok">Ready to help</span>
             )}
             {usage.steps ? (
               <span className="atrm-pill">
                 {usage.steps} steps · {Number(usage.input_tokens).toLocaleString()} in · {Number(usage.output_tokens).toLocaleString()} out
-                {usage.cost != null ? ` · $${Number(usage.cost).toFixed(3)}` : ""}
+                {usage.cost != null ? ` · est. $${Number(usage.cost).toFixed(3)}` : " · cost unavailable"}
               </span>
             ) : null}
             {skill ? (
@@ -280,7 +285,8 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
             </button>
           </div>
         </header>
-        <div className="atrm-main">
+        {infoError && <div className="work-error" role="alert">{infoError}<button className="atrm-link" onClick={() => setRefresh(n => n + 1)}>Reconnect</button></div>}
+        <div className={`atrm-main ${featureView ? "atrm-main-workspace" : ""}`}>
           <main className={`atrm-chat ${fresh ? "atrm-chat-fresh" : ""}`}>
             <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
                          labels={{ chatInputPlaceholder: skill ? `Ask ATRM, following ${skill}…` : "Ask ATRM anything…",
@@ -291,7 +297,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
           {view ? (
             <Drawer view={view} close={() => setView(null)} info={info} session={state.session}
                     dark={dark} toggleTheme={toggleTheme} skills={skills} skill={skill} setSkill={setSkill} model={model}
-                    call={(path, method, body) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body)}
+                    call={scopedCall}
                     onChange={() => setRefresh((n) => n + 1)} />
           ) : null}
         </div>
@@ -307,7 +313,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
 const SkillInUse = createContext<{ skill: string | null; stop: () => void }>({ skill: null, stop: () => {} });
 function BelowTheBox() {
   const { skill, stop } = useContext(SkillInUse);
-  if (!skill) return <div className="atrm-below">AI can make mistakes. Please verify important information.</div>;
+  if (!skill) return <div className="atrm-below">Local workspace · You stay in control of actions.</div>;
   return (
     <div className="atrm-below">
       <span className="atrm-below-skill"><Icon name="spark" size={13} />Following the skill <strong>{skill}</strong> for what you ask next</span>
@@ -321,8 +327,8 @@ function Hero({ starters, ask, connect }: { starters: Starter[]; ask: (text: str
     <div className="atrm-hero">
       <div className="atrm-hero-inner">
         <div className="atrm-hero-mark"><Icon name="spark" size={26} /></div>
-        <h1>How can I help you today?</h1>
-        <p>Ask about your notes, documents, mail and calendar, or have him look something up on the web.</p>
+        <h1>Make room for your best work.</h1>
+        <p>Your notes, opportunities and next steps. One calm place to move things forward.</p>
         <div className="atrm-starters">
           {starters.map((s) => (
             <button key={s.label} className="atrm-starter" onClick={() => ask(s.text)}>
@@ -368,6 +374,7 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
     return grouped(wanted ? conversations.filter((c) => c.title.toLowerCase().includes(wanted)) : conversations);
   }, [conversations, query]);
   const links: [View, string, string][] = [
+    ["jobs", "brief", "Job search"], ["grants", "calendar", "Action approvals"], ["recovery", "activity", "Recovery & budgets"], ["operations", "settings", "Runtime controls"],
     ["skills", "spark", "Skills"], ["memory", "memory", "Memory"], ["connections", "plug", "Connections"],
     ["activity", "activity", "Activity"], ["settings", "settings", "Settings"],
   ];
@@ -428,7 +435,7 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
   );
 }
 
-const TITLES: Record<View, string> = { skills: "Skills", memory: "Memory", connections: "Connections", activity: "Activity", settings: "Settings" };
+const TITLES: Record<View, string> = { jobs: "Job search", operations: "Runtime controls", recovery: "Recovery & budgets", grants: "Action approvals", skills: "Skills", memory: "Memory", connections: "Connections", activity: "Activity", settings: "Settings" };
 
 function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme, skills, skill, setSkill, model }: {
   view: View; close: () => void; info: Info; session?: string; dark: boolean; toggleTheme: () => void;
@@ -436,20 +443,13 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
   call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
 }) {
   return (
-    <aside className="atrm-panel">
+    <aside className={`atrm-panel ${["jobs", "memory", "operations", "recovery", "grants"].includes(view) ? "atrm-panel-workspace" : ""}`}>
       <div className="atrm-panel-head">
         <h2>{TITLES[view]}</h2>
         <button className="atrm-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
       </div>
       {view === "skills" ? <Skills skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
-      {view === "memory" ? (
-        <section>
-          <div className="atrm-muted atrm-lead">What he has been told to keep between conversations. He asks before saving anything.</div>
-          {info.memory?.length ? info.memory.map((m) => (
-            <div key={m.id} className="atrm-memory"><span className="atrm-chip">{m.kind}</span> {m.text}</div>
-          )) : <div className="atrm-muted">Nothing remembered yet. Tell him a preference and he will ask to save it.</div>}
-        </section>
-      ) : null}
+      {["jobs", "memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
       {view === "connections" ? (
         <>
           <Google status={info.google_status} call={call} onChange={onChange} />
@@ -471,6 +471,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
       {view === "settings" ? (
         <>
           <Model status={model} call={call} onChange={onChange} />
+          <RuntimeSettings call={call} onChange={onChange} />
           <section>
             <h3>Session</h3>
             <div className="atrm-row"><span>Name</span><code title={session ?? info.session}>{session ?? info.session ?? "not started"}</code></div>

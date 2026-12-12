@@ -600,6 +600,29 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         data["google_status"] = google_status()
         return cors(JSONResponse(data), request)
 
+    async def workspace_feature(request):
+        if request.method == "OPTIONS":
+            return cors(Response(status_code=204), request)
+        if not allowed(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        from .google import GoogleError
+        from .local_ops import OperationsError
+        from .web_features import dispatch
+
+        try:
+            if int(request.headers.get("content-length", "0")) > 100000:
+                raise ValueError("Request exceeds 100 KB")
+            raw = await request.body()
+            if len(raw) > 100000:
+                raise ValueError("Request exceeds 100 KB")
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise ValueError("Expected an object")
+            result = await dispatch(request.path_params["area"], body, config, base)
+            return cors(JSONResponse(result), request)
+        except (ValueError, LookupError, OSError, GoogleError, OperationsError, cli.UserError) as error:
+            return cors(JSONResponse({"error": str(error)}, status_code=400), request)
+
     # ------------------------------------------------------------ MCP connections
 
     def listed(thread=None):
@@ -641,6 +664,48 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             except (settings.SettingsError, cli.UserError, skills.SkillError) as error:
                 return cors(JSONResponse({"error": str(error)}, status_code=400), request)
         return wrapped
+
+    @guarded
+    async def runtime_settings(request):
+        import tomlkit
+
+        from .local_ops import atomic
+
+        defaults = {"max_steps": 20, "max_tokens": 16000, "memory": True,
+                    "present_results": True, "require_local_revisions": False}
+        def snapshot():
+            return {**{key: config.get(key, value) for key, value in defaults.items()},
+                    "require_action_grants": config.get("google", {}).get("require_action_grants", False),
+                    "budget": config.get("budget", {})}
+        if request.method == "GET":
+            return JSONResponse(snapshot())
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) - {*defaults, "require_action_grants", "budget"}:
+            raise settings.SettingsError("Unsupported runtime setting")
+        values = {**snapshot(), **body}
+        for key, high in (("max_steps", 100), ("max_tokens", 200000)):
+            if type(values[key]) is not int or not 1 <= values[key] <= high:
+                raise settings.SettingsError(f"{key} must be a whole number from 1 to {high}")
+        for key in ("memory", "present_results", "require_local_revisions", "require_action_grants"):
+            if type(values[key]) is not bool:
+                raise settings.SettingsError(f"{key} must be a boolean")
+        if not isinstance(values["budget"], dict):
+            raise settings.SettingsError("Request budget must be an object")
+        try:
+            cli.budget_policy({"budget": values["budget"]})
+        except cli.UserError as error:
+            raise settings.SettingsError(str(error)) from None
+        if values["require_action_grants"] and not config.get("google"):
+            raise settings.SettingsError("Configure Google before enabling exact Google action grants")
+        document = tomlkit.parse(config_path.read_text())
+        for key in defaults:
+            document[key] = values[key]
+        document["budget"] = values["budget"]
+        if "google" in document:
+            document["google"]["require_action_grants"] = values["require_action_grants"]
+        atomic(config_path, tomlkit.dumps(document).encode())
+        waiting = await apply_settings()
+        return JSONResponse({**snapshot(), "waiting_sessions": waiting})
 
     def prepared(body):
         """The settings block for what the interface sent, with any typed token made available."""
@@ -857,7 +922,9 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                             Route("/api/conversations", conversations, methods=["GET", "OPTIONS"]),
                             Route("/api/conversations/{thread}/stop", stop, methods=["POST", "OPTIONS"]),
                             Route("/api/conversations/{thread}", forget, methods=["DELETE", "PATCH", "OPTIONS"]),
+                            Route("/api/workspace/{area}", workspace_feature, methods=["POST", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
+                            Route("/api/runtime-settings", runtime_settings, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/model", model, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/skills", skill_set, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/skills/{name}", skill_remove, methods=["DELETE", "OPTIONS"]),
