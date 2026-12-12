@@ -245,7 +245,8 @@ class Agent:
         self.context = context
         self.on_event = on_event or (lambda *event: None)
         self.today = today or date.today
-        self.memory, self.memory_budget, self.system_budget = list(memory), memory_budget, system_budget
+        self.memory_source = memory if callable(memory) else None
+        self.memory, self.memory_budget, self.system_budget = list(memory() if callable(memory) else memory), memory_budget, system_budget
         self.scratchpad, self.offload_chars = scratchpad, offload_chars
         self.compact_at, self.on_compact = compact_at, on_compact
         self.max_tools, self.core_tools = max_tools, set(core_tools)
@@ -473,6 +474,11 @@ class Agent:
     def system(self, skill=None):
         """The system prompt, built to a budget. It is built once per skill and reused, so the
         prefix the provider caches stays the same for the whole session."""
+        if self.memory_source is not None:
+            current = list(self.memory_source())
+            if current != self.memory:
+                self.memory = current
+                self._systems.clear()
         if skill in self._systems:
             self.report = self._systems[skill][1]
             return self._systems[skill][0]
@@ -719,6 +725,7 @@ class Agent:
         gate = ResultGate(self.scratchpad, self.offload_chars, messages)
         messages.append({"role": "user", "content": task})
         for step in range(1, self.max_steps + 1):
+            system = self.system(skill)
             response = await self._model(
                 self.kind,
                 model=self.model,

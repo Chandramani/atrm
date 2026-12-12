@@ -143,6 +143,7 @@ class Registry:
         self.revisions = None  # the workspace's LocalRevisions, once local tools are added
         # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any user-data write.
         self._rejects_before_write = set()
+        self.source_observations = []
 
     def add(self, tool):
         if tool.name in self.tools:
@@ -372,6 +373,7 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
         if "expected_revision" in args:
             revisions.require(args["path"], args["expected_revision"])
         content, observation = revisions.capture(args["path"])
+        registry.source_observations = (registry.source_observations + [observation])[-32:]
         if "expected_revision" in args and observation["sha256"] != args["expected_revision"].get("sha256"):
             raise ValueError("Stale revision")
         lines = read_text(target, content).splitlines()
