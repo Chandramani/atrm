@@ -169,7 +169,7 @@ class CodexClient:
                           'input': [{'type': 'text', 'text': prompt}],
                           **({'outputSchema': schema} if schema else {})})
                 turn_id = started['turn']['id']
-                texts, totals, seen_calls = {}, None, set()
+                texts, final_text, totals, seen_calls = {}, None, None, set()
                 while True:
                     event = await rpc.events.get()
                     if 'transport_error' in event:
@@ -198,6 +198,8 @@ class CodexClient:
                         if item.get('type') == 'agentMessage':
                             value = item.get('text', '')
                             texts[item['id']] = value
+                            if item.get('phase') == 'final_answer':
+                                final_text = value
                             if on_text and value:
                                 on_text(value, item.get('phase') == 'final_answer')
                         elif item.get('type') in ('commandExecution', 'fileChange', 'mcpToolCall', 'webSearch', 'collabAgentToolCall'):
@@ -208,7 +210,10 @@ class CodexClient:
                         turn = params['turn']
                         if turn.get('status') != 'completed':
                             raise ModelError(f"{self.name}: {(turn.get('error') or {}).get('message', 'the turn did not complete')}")
-                        return '\n\n'.join(texts.values()), totals
+                        # Commentary is a separate channel, never part of a structured final result.
+                        # Older app-server versions omit phase; use their latest message only.
+                        answer = final_text if final_text is not None else next(reversed(texts.values()), '')
+                        return answer, totals
 
     async def create(self, **request):
         tools = request.get('tools') or []

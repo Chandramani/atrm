@@ -10,6 +10,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from .codex_engine import CodexClient
+from .local_engines import claude_environment
 from .providers import ModelError
 
 
@@ -80,7 +81,7 @@ class ClaudeClient(CodexClient):
                     '--model', self.model, '--system-prompt', system + '\nUse only ATRM MCP tools. A refused tool must never be retried through another route.']
             if schema:
                 args += ['--json-schema', json.dumps(schema)]
-            env = {k: v for k, v in os.environ.items() if k not in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL')}
+            env = claude_environment()
             env['PYTHONPATH'] = str(Path(__file__).parent.parent) + os.pathsep + env.get('PYTHONPATH', '')
             # A tool call can wait on a person approving it in the page or the terminal.
             env['MCP_TOOL_TIMEOUT'] = str(self.timeout * 1000)
@@ -95,13 +96,16 @@ class ClaudeClient(CodexClient):
                     process.stdin.write(prompt.encode())
                     await process.stdin.drain()
                     process.stdin.close()
-                    texts, result, totals = [], None, None
+                    texts, result, totals, last_context = [], None, None, None
                     while line := await process.stdout.readline():
                         try:
                             event = json.loads(line)
                         except ValueError as exc:
                             raise ModelError('Invalid Claude Code event stream') from exc
                         if event.get('type') == 'assistant':
+                            current = context_size(event.get('message', {}).get('usage'))
+                            if current is not None:
+                                last_context = current
                             for block in event.get('message', {}).get('content', []):
                                 if block.get('type') == 'text' and block.get('text'):
                                     texts.append(block['text'])
@@ -114,7 +118,11 @@ class ClaudeClient(CodexClient):
                                 read = usage.get('cache_read_input_tokens', 0)
                                 totals = {'total': {'inputTokens': usage.get('input_tokens', 0) + read + usage.get('cache_creation_input_tokens', 0),
                                                    'cachedInputTokens': read, 'outputTokens': usage.get('output_tokens', 0)},
-                                          'last': {}}
+                                          # The result usage is cumulative across internal requests.
+                                          # Prefer the last assistant request; aggregate usage is only
+                                          # a conservative fallback for older CLI event streams.
+                                          'last': {'totalTokens': last_context if last_context is not None else context_size(usage),
+                                                   'estimated': last_context is None}}
                     await process.wait()
                     if failure:
                         raise failure[0]
@@ -148,3 +156,14 @@ class ClaudeClient(CodexClient):
                         with suppress(ProcessLookupError):
                             os.killpg(process.pid, signal.SIGKILL)
                         await process.wait()
+
+
+def context_size(usage):
+    """Request size including cached input. Missing usage is unknown, never an invented zero."""
+    fields = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens')
+    if not isinstance(usage, dict) or 'input_tokens' not in usage or 'output_tokens' not in usage:
+        return None
+    values = [usage.get(key, 0) for key in fields]
+    if any(type(value) is not int or value < 0 for value in values):
+        return None
+    return sum(values)

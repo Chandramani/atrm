@@ -47,12 +47,15 @@ while True:
                   "callId": f"c{number}", "tool": tool, "arguments": arguments}})
             reply = receive()
             seen.append(reply["result"])
+        if os.environ.get("FAKE_COMMENTARY"):
+            send({"method": "item/completed", "params": {"threadId": "th1", "item": {"type": "agentMessage", "id": "commentary",
+                  "text": "Preparing the structured result.", "phase": "commentary"}}})
         if message["params"].get("outputSchema"):
             answer = json.dumps({"text": "ready", "calls": []})
         else:
             answer = "Done: " + json.dumps(seen)
         send({"method": "item/completed", "params": {"threadId": "th1", "item": {"type": "agentMessage", "id": "m1",
-              "text": answer, "phase": "final_answer"}}})
+              "text": answer, "phase": None if os.environ.get("FAKE_PHASELESS") else "final_answer"}}})
         send({"method": "thread/tokenUsage/updated", "params": {"threadId": "th1", "tokenUsage": {
               "total": {"inputTokens": 120, "cachedInputTokens": 20, "outputTokens": 30}, "last": {"totalTokens": 150}}}})
         send({"method": "turn/completed", "params": {"threadId": "th1", "turn": {"id": "tu1", "status": "completed"}}})
@@ -80,7 +83,7 @@ async def main():
         for tool, arguments in json.loads(os.environ.get("FAKE_CALLS", "[]")):
             result = await session.call_tool(tool, arguments)
             seen.append({"error": result.is_error, "text": result.content[0].text})
-    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on it."}]}}))
+    print(json.dumps({"type": "assistant", "message": {"usage": json.loads(os.environ.get("FAKE_LAST_USAGE", "null")), "content": [{"type": "text", "text": "Working on it."}]}}))
     if "--json-schema" in args:
         print(json.dumps({"type": "result", "is_error": False, "result": "", "structured_output": {"text": "ready", "calls": []},
                           "usage": {"input_tokens": 10, "output_tokens": 2}}))
@@ -287,3 +290,76 @@ async def test_the_page_lists_engines_and_switches_to_one(project, engines, monk
         assert saved["engine"] == "claude-code" and saved["model"] == "sonnet"
     assert 'engine = "claude-code"' in (project / "atrm.toml").read_text()
     assert os.environ.get("ANTHROPIC_API_KEY") == "test-key"  # untouched: switching engine stores no key
+
+
+@pytest.mark.parametrize("phase_less", [False, True])
+async def test_codex_helper_parses_only_the_final_response_with_commentary(engines, monkeypatch, phase_less):
+    monkeypatch.setenv("FAKE_COMMENTARY", "1")
+    if phase_less:
+        monkeypatch.setenv("FAKE_PHASELESS", "1")
+    reply = await client("codex").messages.create(model="m", max_tokens=20,
+                                                 messages=[{"role": "user", "content": "Summarize this."}])
+    assert [block.text for block in reply.content] == ["ready"]
+    assert reply.stop_reason == "end_turn"
+
+
+async def test_codex_streams_commentary_but_returns_only_the_final_answer(engines, monkeypatch):
+    monkeypatch.setenv("FAKE_COMMENTARY", "1")
+    events = []
+    answer, _ = await client("codex").turn("system", "task", on_text=lambda text, final: events.append((text, final)))
+    assert events[0] == ("Preparing the structured result.", False)
+    assert events[-1][1] is True and answer == events[-1][0]
+    assert "Preparing" not in answer
+
+
+@pytest.mark.parametrize("last_usage, expected", [
+    ({"input_tokens": 10, "cache_read_input_tokens": 200, "cache_creation_input_tokens": 30, "output_tokens": 5}, 245),
+    (None, 165),  # older CLI: conservative cumulative fallback, never zero
+])
+async def test_claude_context_counts_cached_input_and_keeps_aggregate_usage_separate(engines, monkeypatch, last_usage, expected):
+    if last_usage is not None:
+        monkeypatch.setenv("FAKE_LAST_USAGE", json.dumps(last_usage))
+    registry = Registry(None)
+    run = await NativeAgent(client("claude-code"), "m", registry, {}).run("Hello")
+    assert run.usage.context_tokens == expected
+    assert run.usage.input_tokens == 100 and run.usage.cache_read_tokens == 40
+    assert run.usage.output_tokens == 25  # context accounting must not inflate reported token usage
+
+
+async def test_claude_long_session_compacts_on_the_next_task(engines, tmp_path):
+    config = {"engine": "claude-code", "model": "sonnet", "compact_at_tokens": 100,
+              "memory": False, "subagents": False, "web_research": False}
+    async with cli.open_session(config, tmp_path, "regression", AsyncMock(return_value=False)) as live:
+        await live.ask("First synthetic task")
+        assert live.context_tokens == 165
+        await live.ask("Second synthetic task")
+        assert list(live.state.parent.glob("regression.2*.json"))  # retained original transcript
+    invocations = [item for item in lines(engines) if "prompt" in item]
+    assert len(invocations) == 3  # task, compaction helper, next task
+    assert "--json-schema" in invocations[1]["argv"]
+
+
+@pytest.mark.parametrize("method, provider, expected", [
+    ("claude.ai", "firstParty", True), ("api_key", "firstParty", False),
+    ("unknown", "firstParty", False), ("claude.ai", "bedrock", False),
+])
+async def test_claude_subscription_status_requires_matching_authentication(engines, tmp_path, monkeypatch, method, provider, expected):
+    source = 'import json\nprint(json.dumps(' + repr({"loggedIn": True, "authMethod": method, "apiProvider": provider}) + '))\n'
+    monkeypatch.setenv("ATRM_CLAUDE_PATH", str(program(tmp_path, "auth-status", source)))
+    found = await local_engines.status("claude-code")
+    assert found["signed_in"] is expected
+
+
+async def test_claude_status_and_execution_ignore_api_keys_and_cloud_routing(engines, tmp_path, monkeypatch):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+                 "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
+        monkeypatch.setenv(name, "synthetic-value")
+    source = """import json,os
+bad=any(k in os.environ for k in ('ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL','CLAUDE_CODE_USE_BEDROCK','CLAUDE_CODE_USE_VERTEX','CLAUDE_CODE_USE_FOUNDRY'))
+print(json.dumps({'loggedIn': True, 'authMethod': 'api_key' if bad else 'claude.ai', 'apiProvider': 'firstParty'}))
+"""
+    monkeypatch.setenv("ATRM_CLAUDE_PATH", str(program(tmp_path, "auth-clean", source)))
+    assert (await local_engines.status("claude-code"))["signed_in"] is True
+    clean = local_engines.claude_environment()
+    assert "ANTHROPIC_API_KEY" not in clean and "CLAUDE_CODE_USE_BEDROCK" not in clean
+    assert os.environ["ANTHROPIC_API_KEY"] == "synthetic-value"  # caller environment unchanged

@@ -74,9 +74,16 @@ def find_executable(engine, config=None):
 check_executable = find_executable
 
 
-async def _output(*args, timeout=15):
+def claude_environment():
+    """Use the same account route for sign-in detection and execution; never inherit API routing."""
+    excluded = {'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+                'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'}
+    return {key: value for key, value in os.environ.items() if key not in excluded}
+
+
+async def _output(*args, timeout=15, env=None):
     process = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
-                                                   stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                                                   stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout)
     except BaseException:
@@ -98,8 +105,11 @@ async def status(engine, config=None):
     base.update(installed=True, path=path)
     try:
         if engine == "claude-code":
-            code, out, _ = await _output(path, "auth", "status")
-            signed_in = code == 0 and json.loads(out or "{}").get("loggedIn") is True
+            code, out, _ = await _output(path, "auth", "status", env=claude_environment())
+            account = json.loads(out or "{}")
+            signed_in = (code == 0 and account.get("loggedIn") is True
+                         and account.get("authMethod") == "claude.ai"
+                         and account.get("apiProvider", "firstParty") == "firstParty")
         else:
             code, out, err = await _output(path, "login", "status")
             signed_in = code == 0 and "chatgpt" in (out + err).lower()
