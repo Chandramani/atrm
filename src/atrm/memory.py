@@ -11,10 +11,18 @@ supersedes the old one, so the agent never holds two contradicting values, and t
 on file as history.
 """
 
+import fcntl
+import hashlib
 import json
+import math
+import os
 import re
+import tempfile
 import time
 import uuid
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 
 KINDS = ("fact", "procedure", "episode")
@@ -36,110 +44,285 @@ def terms(text):
     return {stem(w) for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOPWORDS}
 
 
+class MemoryConflict(ValueError):
+    """The caller's view no longer authorizes this mutation."""
+
+
+class MemoryStateError(ValueError):
+    """Content and durable generation state cannot be proven consistent."""
+
+
 class MemoryStore:
-    def __init__(self, path):
+    """JSONL content plus fail-closed generation metadata, serialized by a stable lock.
+
+    Metadata is published before content. A crash between replacements makes the pair
+    unavailable, never silently rolls generations back. Restore a known-consistent pair
+    to recover; this is not an atomic transaction across two files.
+    """
+
+    def __init__(self, path, clock=time.time):
         self.path = Path(path)
-        self.items = []
-        if self.path.exists():
-            self.items = [json.loads(line) for line in self.path.read_text().splitlines() if line.strip()]
+        self.meta_path = self.path.with_suffix(self.path.suffix + '.meta.json')
+        self.lock_path = self.path.with_suffix(self.path.suffix + '.lock')
+        self.clock = clock
+        self.workspace = hashlib.sha256(str(self.path.resolve()).encode()).hexdigest()
+        self.items, self._seen, self._revision = [], {}, None
+        self._refresh()
+
+    @contextmanager
+    def _lock(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield fd
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _slot(item):
+        identity = [item.get('origin', 'user'), item['kind'], item.get('key') or item['id']]
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+    def _load(self, fd):
+        raw = self.path.read_bytes() if self.path.exists() else b''
+        revision = hashlib.sha256(raw).hexdigest()
+        try:
+            rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            if self.meta_path.exists():
+                meta = json.loads(self.meta_path.read_text())
+                if (meta.get('version') != 1 or meta.get('workspace') != self.workspace
+                        or meta.get('revision') != revision or not isinstance(meta.get('generations'), dict)):
+                    raise MemoryStateError('Memory content/generation metadata mismatch; restore a consistent pair')
+                counters = dict(meta['generations'])
+                if any(type(v) is not int or v < 1 for v in counters.values()):
+                    raise MemoryStateError('Invalid memory generation counters')
+            else:
+                os.lseek(fd, 0, os.SEEK_SET)
+                if os.read(fd, 32) or any('generation' in row for row in rows):
+                    raise MemoryStateError('Memory generation metadata is missing; refusing to reset history')
+                counters = {}
+            for row in rows:
+                row.setdefault('origin', 'session' if row['kind'] == 'episode' else 'user')
+                row.setdefault('expires_at', None)
+                row.setdefault('provenance', {})
+                slot = self._slot(row)
+                if 'generation' not in row:
+                    row['generation'] = counters.get(slot, 0) + 1
+                if self.meta_path.exists() and counters.get(slot, 0) < row['generation']:
+                    raise MemoryStateError('Memory generation metadata regressed')
+                counters[slot] = max(counters.get(slot, 0), row['generation'])
+            return rows, counters, revision
+        except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            raise MemoryStateError('Unreadable memory state; no automatic generation reset') from exc
+
+    def _refresh(self):
+        with self._lock() as fd:
+            rows, counters, revision = self._load(fd)
+        if revision != self._revision:
+            self.items = rows
+        self._canonical = {row['id']: deepcopy(row) for row in rows}
+        self._seen, self._revision = counters, revision
+
+    def status(self, item):
+        self._refresh()
+        if item != self._canonical.get(item['id']):
+            return 'stale'
+        if item['superseded_by'] is not None:
+            return 'forgotten' if item['superseded_by'] == 'forgotten' else 'replaced'
+        if item.get('expires_at') is not None and self.clock() >= item['expires_at']:
+            return 'expired'
+        return 'observed' if item.get('origin') == 'observed' else 'active'
+
+    def _active(self, rows, kind=None):
+        return [m for m in rows if m['superseded_by'] is None
+                and (m.get('expires_at') is None or self.clock() < m['expires_at'])
+                and kind in (None, m['kind'])]
 
     def active(self, kind=None):
-        """Memories that have not been superseded."""
-        return [m for m in self.items if m["superseded_by"] is None and kind in (None, m["kind"])]
+        self._refresh()
+        # Legacy eval adapters may filter items in memory; never accept altered/stale rows.
+        return self._active([m for m in self.items if m == self._canonical.get(m['id'])], kind)
 
-    def remember(self, kind, text, key=None, source=""):
-        """Save a memory and say what happened: "add", "update" or "skip".
+    def _expiry(self, value, kind):
+        if value is None:
+            return None
+        if kind != 'fact' or isinstance(value, bool):
+            raise ValueError('Expiry is supported only for facts')
+        if isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+                if parsed.tzinfo is None:
+                    raise ValueError('Expiry needs a timezone')
+                value = parsed.timestamp()
+            except ValueError as exc:
+                raise ValueError('Expiry must be an ISO timestamp with timezone') from exc
+        if not isinstance(value, int | float) or not math.isfinite(value) or value <= self.clock():
+            raise ValueError('Expiry must be a finite time in the future')
+        return float(value)
 
-        "skip" means it was already known. "update" means it replaced an older value with the
-        same key. A store that only ever adds is filling with duplicates.
-        """
+    @staticmethod
+    def _atomic(path, data):
+        fd, name = tempfile.mkstemp(prefix='.' + path.name + '-', dir=path.parent)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, path)
+            directory = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+
+    def _commit(self, fd, rows, counters):
+        data = ''.join(json.dumps(row) + '\n' for row in rows).encode()
+        revision = hashlib.sha256(data).hexdigest()
+        meta = {'version': 1, 'workspace': self.workspace, 'revision': revision, 'generations': counters}
+        # A persistent marker detects lost metadata even after the last record is forgotten.
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, b'memory-v1\n')
+        os.fsync(fd)
+        self._atomic(self.meta_path, json.dumps(meta).encode())
+        self._atomic(self.path, data)
+        self.items, self._seen, self._revision = rows, dict(counters), revision
+        self._canonical = {row['id']: deepcopy(row) for row in rows}
+
+    def remember(self, kind, text, key=None, source='', *, origin=None, provenance=None,
+                 expires_at=None, expected_generation=None):
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}")
-        text = " ".join(str(text).split())
+        text = ' '.join(str(text).split())
         if not text:
-            raise ValueError("A memory needs some text.")
-        for item in self.active(kind):
-            if item["text"].lower() == text.lower():
-                return "skip", item
-        item = {"id": uuid.uuid4().hex[:8], "kind": kind, "text": text, "key": key or None,
-                "source": source, "created": time.time(), "superseded_by": None}
-        replaced = False
-        if key:
-            for old in self.active(kind):
-                if old["key"] == key:
-                    old["superseded_by"], replaced = item["id"], True
-        self.items.append(item)
-        self.save()
-        return ("update" if replaced else "add"), item
+            raise ValueError('A memory needs some text.')
+        origin = origin or ('session' if kind == 'episode' else 'user')
+        if origin not in ('user', 'observed', 'session'):
+            raise ValueError('Unknown memory origin')
+        expiry = self._expiry(expires_at, kind)
+        item = {'id': uuid.uuid4().hex[:8], 'kind': kind, 'text': text, 'key': key or None,
+                'source': source, 'created': self.clock(), 'superseded_by': None,
+                'origin': origin, 'provenance': provenance or {}, 'expires_at': expiry}
+        slot = self._slot(item)
+        expected = self._seen.get(slot, 0) if expected_generation is None else expected_generation
+        with self._lock() as fd:
+            rows, counters, _ = self._load(fd)
+            if key and counters.get(slot, 0) != expected:
+                raise MemoryConflict('Stale memory generation; inspect the current value before correcting it')
+            for old in self._active(rows, kind):
+                if (old['text'].lower() == text.lower() and old['origin'] == origin
+                        and old['expires_at'] == expiry):
+                    return 'skip', old
+            item['generation'] = counters.get(slot, 0) + 1
+            counters[slot] = item['generation']
+            replaced = False
+            for old in self._active(rows, kind):
+                if key and self._slot(old) == slot:
+                    old['superseded_by'], replaced = item['id'], True
+            rows.append(item)
+            self._commit(fd, rows, counters)
+        return ('update' if replaced else 'add'), item
+
+    def correct(self, memory_id, text, *, expires_at=None):
+        self._refresh()
+        old = next((m for m in self.active() if m['id'] == memory_id), None)
+        if old is None:
+            raise MemoryConflict('Memory is not the current active value')
+        target_origin = 'user' if old['origin'] == 'observed' else old['origin']
+        return self.remember(old['kind'], text, old['key'] or old['id'], 'command line', origin=target_origin,
+                             expires_at=old.get('expires_at') if expires_at is None else expires_at,
+                             provenance={'promoted_from': old['id'], 'evidence': old.get('provenance', {})},
+                             expected_generation=self._seen.get(self._slot(
+                                 {**old, 'origin': target_origin, 'key': old['key'] or old['id']}), 0))
 
     def history(self, key):
-        """Every value a key has had, oldest first."""
-        return [m for m in self.items if m["key"] == key]
+        self._refresh()
+        return [m for m in self.items if m['key'] == key]
 
     def forget(self, memory_id):
-        """Remove a memory from the file entirely. Returns whether it was there."""
-        kept = [m for m in self.items if m["id"] != memory_id]
-        if len(kept) == len(self.items):
-            return False
-        for item in kept:  # forgetting a replacement brings nothing back
-            if item["superseded_by"] == memory_id:
-                item["superseded_by"] = "forgotten"
-        self.items = kept
-        self.save()
-        return True
+        with self._lock() as fd:
+            rows, counters, _ = self._load(fd)
+            old = next((m for m in rows if m['id'] == memory_id), None)
+            if old is None:
+                return False
+            slot = self._slot(old)
+            if self._seen.get(slot, 0) != counters.get(slot, 0):
+                raise MemoryConflict('Stale memory generation; inspect before forgetting')
+            if old['superseded_by'] is None:
+                counters[slot] = counters.get(slot, 0) + 1
+            rows = [m for m in rows if m['id'] != memory_id]
+            for row in rows:
+                if row['superseded_by'] == memory_id:
+                    row['superseded_by'] = 'forgotten'
+            self._commit(fd, rows, counters)
+            return True
 
     def search(self, query, kind=None, limit=5):
-        """Active memories that share words with the query, best match first.
-
-        The score is the share of the query's words found in the memory; ties go to the newer
-        one. A memory that shares no words is left out, so an unrelated question retrieves
-        nothing instead of something misleading.
-        """
         wanted = terms(query)
         scored = []
         for position, item in enumerate(self.active(kind)):
-            score = len(wanted & terms(item["text"] + " " + (item["key"] or ""))) / max(len(wanted), 1)
+            score = len(wanted & terms(item['text'] + ' ' + (item['key'] or ''))) / max(len(wanted), 1)
             if score > 0:
                 scored.append((score, position, item))
         scored.sort(key=lambda entry: (-entry[0], -entry[1]))
         return [dict(item, score=round(score, 3)) for score, _, item in scored[:limit]]
 
     def standing(self):
-        """What belongs in every prompt: procedures first, then facts, newest first in each."""
         ordered = []
-        for kind in ("procedure", "fact"):
-            ordered += sorted(self.active(kind), key=lambda m: -m["created"])
+        for kind in ('procedure', 'fact'):
+            ordered += sorted((m for m in self.active(kind) if m['origin'] == 'user'), key=lambda m: -m['created'])
         return [f"- ({m['kind']}) {m['text']}" for m in ordered]
 
     def save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text("".join(json.dumps(m) + "\n" for m in self.items))
-        temporary.chmod(0o600)
-        temporary.replace(self.path)  # never leave a half-written file behind
+        """Legacy filtered-view save, guarded against stale/edited records. Use mutations for edits."""
+        proposed = list(self.items)
+        with self._lock() as fd:
+            rows, counters, revision = self._load(fd)
+            if revision != self._revision or any(m != self._canonical.get(m['id']) for m in proposed):
+                raise MemoryConflict('Stale or edited view; use remember/correct/forget')
+            kept = {m['id'] for m in proposed}
+            for old in rows:
+                if old['id'] not in kept and old['superseded_by'] is None:
+                    slot = self._slot(old)
+                    counters[slot] = counters.get(slot, 0) + 1
+            proposed = [dict(m, superseded_by='forgotten') if m['superseded_by'] not in (None, 'forgotten')
+                        and m['superseded_by'] not in kept else dict(m) for m in proposed]
+            self._commit(fd, proposed, counters)
 
-
-def memory_tools(registry, store, source=""):
+def memory_tools(registry, store, source="", *, observe_sources=False):
     """remember asks before saving; recall never asks."""
     from .tools import Tool, object_schema
 
     async def remember(args):
-        action, item = store.remember(args["kind"], args["text"], args.get("key"), source)
-        return {"action": action, "id": item["id"], "text": item["text"]}
+        observations = list(getattr(registry, 'source_observations', []))
+        observed = observe_sources and (registry.taint.active or bool(observations))
+        action, item = store.remember(args["kind"], args["text"], args.get("key"), source,
+                                     origin='observed' if observed else 'user',
+                                     provenance={'source': registry.taint.source or source,
+                                                 'observations': observations, 'freshness': 'historical'},
+                                     expires_at=args.get('expires_at'))
+        return {"action": action, "id": item["id"], "text": item["text"],
+                "origin": item["origin"], "generation": item["generation"]}
 
     async def recall(args):
         if args.get("recent"):  # the latest session records, whatever words they use
             found = store.active("episode")[-args["recent"]:][::-1]
         else:
             found = store.search(args.get("query", ""), args.get("kind"), 8)
-        return [{"kind": m["kind"], "text": m["text"], "id": m["id"]} for m in found]
+        return [dict({"kind": m["kind"], "text": m["text"], "id": m["id"]},
+                     **({'origin': 'observed', 'provenance': m['provenance']} if m['origin'] == 'observed' else {}))
+                for m in found]
 
     kind = {"type": "string", "enum": ["fact", "procedure"]}
     registry.add(Tool(
         "remember",
         "Save something worth knowing in future sessions: a lasting fact about the user or their "
         "work, or how they want something done. A short key lets a later value replace this one.",
-        object_schema({"kind": kind, "text": {"type": "string"}, "key": {"type": "string"}}, ["kind", "text"]),
+        object_schema({"kind": kind, "text": {"type": "string"}, "key": {"type": "string"},
+                       "expires_at": {"type": "string", "description": "Optional ISO timestamp with timezone, facts only"}}, ["kind", "text"]),
         remember,
     ))
     registry.add(Tool(

@@ -1,5 +1,6 @@
 import asyncio
 import fnmatch
+import io
 import json
 import re
 from collections.abc import Awaitable, Callable
@@ -9,16 +10,20 @@ from pathlib import Path
 
 from jsonschema import validate
 
+from .revisions import LocalRevisions
+
 MAX_CHARS = 100_000  # the most text one write may contain
 READ_CHARS = 40_000  # the most text one read returns, about 10,000 tokens
 MAX_FILE_BYTES = 5_000_000  # larger files are not opened at all
 
 
 class RejectedBeforeWrite(ValueError):  # noqa: N818 - reads as the observed error kind
-    """A builtin workspace tool refused its arguments before touching any file.
+    """A builtin workspace tool refused its arguments before mutating any user file or data.
 
     Raised only by host code in `local_tools`, at checks that run before the first mkdir, open or
-    write. The registry honours it only for the handlers `local_tools` registered: the same class
+    write of user data. The "no effect" claim covers user files and data only: internal metadata
+    such as the writer's .atrm-write.lock and journal rows may still have been created or touched.
+    The registry honours it only for the handlers `local_tools` registered: the same class
     raised by any other handler, and any returned result field, still leaves the effect unknown.
     `shown_as` keeps the observed error text exactly as it was ("ValueError: ...").
     """
@@ -135,8 +140,10 @@ class Registry:
         # Called with (name, arguments) when a started handler raises, times out or returns an error.
         # The error becomes the observed result, but it is not evidence that nothing happened.
         self.after_unsettled = None
-        # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any write.
+        self.revisions = None  # the workspace's LocalRevisions, once local tools are added
+        # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any user-data write.
         self._rejects_before_write = set()
+        self.source_observations = []
 
     def add(self, tool):
         if tool.name in self.tools:
@@ -270,7 +277,7 @@ def object_schema(properties, required):
     }
 
 
-def read_text(path):
+def read_text(path, content=None):
     """The text of a file. PDFs are read with pypdf when it is installed."""
     if path.stat().st_size > MAX_FILE_BYTES:
         raise ValueError(f"File exceeds {MAX_FILE_BYTES // 1_000_000} MB")
@@ -279,23 +286,36 @@ def read_text(path):
             from pypdf import PdfReader
         except ImportError:
             raise ValueError("Reading PDFs needs pypdf: pip install 'atrm[pdf]'") from None
-        pages = PdfReader(str(path)).pages
+        pages = PdfReader(io.BytesIO(content) if content is not None else str(path)).pages
         return "\n".join(f"[page {n}]\n{page.extract_text() or ''}" for n, page in enumerate(pages, 1))
-    return path.read_text(errors="replace")
+    return path.read_text(errors="replace") if content is None else content.decode("utf-8", errors="replace")
 
 
-def local_tools(registry, workspace, untrusted_paths=()):
+def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=False):
     root = Path(workspace).resolve()
     root.mkdir(parents=True, exist_ok=True)
     outside_folders = [str(folder).strip("/") for folder in untrusted_paths if str(folder).strip("/")]
 
+    revisions = LocalRevisions(root, lambda: registry.scope)
+    registry.revisions = revisions  # how a sub-agent's local sources are rechecked later
+
     def safe(path):
-        target = (root / path).resolve()
-        if not target.is_relative_to(root):
-            raise RejectedBeforeWrite("Path escapes workspace")
-        if any(part.startswith(".") for part in target.relative_to(root).parts):
-            raise RejectedBeforeWrite("Hidden paths are not accessible")
-        return target
+        """The canonical workspace path. Its refusals (escape, hidden) are known pre-write rejections;
+        the observed text stays "ValueError: ..." for every tool."""
+        try:
+            return revisions.path(path)
+        except ValueError as exc:
+            raise RejectedBeforeWrite(str(exc)) from exc
+
+    def before_write(check, *args):
+        """Run a read-only precondition, turning its refusal into the settled host rejection while
+        keeping the observed error kind and text."""
+        try:
+            return check(*args)
+        except (OSError, ValueError) as exc:
+            if type(exc) is RejectedBeforeWrite:
+                raise
+            raise RejectedBeforeWrite(str(exc), type(exc).__name__) from exc
 
     taint = registry.taint
 
@@ -348,7 +368,15 @@ def local_tools(registry, workspace, untrusted_paths=()):
 
     async def read_file(args):
         target = safe(args["path"])
-        lines = read_text(target).splitlines()
+        if target.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError("File too large to observe")
+        if "expected_revision" in args:
+            revisions.require(args["path"], args["expected_revision"])
+        content, observation = revisions.capture(args["path"])
+        registry.source_observations = (registry.source_observations + [observation])[-32:]
+        if "expected_revision" in args and observation["sha256"] != args["expected_revision"].get("sha256"):
+            raise ValueError("Stale revision")
+        lines = read_text(target, content).splitlines()
         if from_outside(target):
             # A file in a folder the user marked as outside content is someone else's writing.
             taint.touch(from_outside(target), strict=relative(target) in taint.strict_marked or relative(target) not in taint.marked)
@@ -361,7 +389,8 @@ def local_tools(registry, workspace, untrusted_paths=()):
             chunk.append(line)
         last = first + len(chunk) - 1
         more = f" Call again with start_line={last + 1} for the rest." if last < len(lines) else ""
-        return {"lines": f"{first}-{last} of {len(lines)}.{more}", "text": "\n".join(chunk)}
+        return {"observation": observation, "lines": f"{first}-{last} of {len(lines)}.{more}",
+                "text": "\n".join(chunk)}
 
     async def search_files(args):
         flags = 0 if args.get("case_sensitive") else re.IGNORECASE
@@ -387,39 +416,63 @@ def local_tools(registry, workspace, untrusted_paths=()):
         if len(content.encode()) > MAX_CHARS:
             raise RejectedBeforeWrite(f"Content exceeds {MAX_CHARS // 1000} KB")
 
+    async def mutate(args, operation):
+        # The internal .atrm-write.lock may be created/locked before any check below; only user
+        # files are covered by the "no effect" claim of a RejectedBeforeWrite.
+        async with revisions.lock():
+            # Everything up to mkdir only reads: its refusals are known to have changed no user file.
+            target = safe(args["path"])
+            expected = args.get("expected_revision")
+            if expected is not None:
+                original = before_write(revisions.require, args["path"], expected)
+            else:
+                if require_revisions and target.exists():
+                    raise RejectedBeforeWrite("Host strict mode requires expected_revision for existing-file edits")
+                # A missing edit target fails here with the OS's own error, before old_text is counted.
+                reading = operation == "edited" or (operation == "appended" and target.exists())
+                original = before_write(target.read_bytes) if reading else b""
+            if target.exists() and not target.stat().st_mode & 0o222:
+                raise RejectedBeforeWrite("File is no longer writable", "PermissionError")
+            if operation == "edited":
+                text = before_write(original.decode, "utf-8")
+                found = text.count(args["old_text"])
+                if found != 1:
+                    raise RejectedBeforeWrite(f"old_text must match exactly once; it matches {found} times")
+                check_size(args["new_text"])
+                content = text.replace(args["old_text"], args["new_text"], 1).encode()
+            else:
+                check_size(args["content"])
+                content = (original if operation == "appended" else b"") + args["content"].encode()
+            if operation == "edited" and not target.exists():
+                raise FileNotFoundError(args["path"])
+            # From here on user data may change: every error stays generic, so its effect is unknown.
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Recheck after preparation, before the synchronous replacement + taint boundary.
+            if expected is not None:
+                revisions.require(args["path"], expected)
+            revisions.replace(target, content)
+            written(target, replaced=operation == "written")
+            if expected is None:
+                return {operation: args["path"]}  # Legacy result shape is unchanged.
+            # Captured under the writer lock, so it describes exactly the committed bytes.
+            return {operation: args["path"], "revision": revisions.capture(args["path"])[1]}
+
     async def write_file(args):
-        check_size(args["content"])
-        target = safe(args["path"])
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(args["content"])
-        written(target, replaced=True)
-        return {"written": args["path"]}
+        return await mutate(args, "written")
 
     async def append_file(args):
-        check_size(args["content"])
-        target = safe(args["path"])
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("a") as file:
-            file.write(args["content"])
-        written(target)
-        return {"appended": args["path"]}
+        return await mutate(args, "appended")
 
     async def edit_file(args):
-        target = safe(args["path"])
-        try:
-            text = target.read_text()
-        except (OSError, UnicodeDecodeError) as exc:  # the read precondition: nothing written yet
-            raise RejectedBeforeWrite(str(exc), type(exc).__name__) from exc
-        found = text.count(args["old_text"])
-        if found != 1:
-            raise RejectedBeforeWrite(f"old_text must match exactly once; it matches {found} times")
-        check_size(args["new_text"])
-        # Everything below may change the file: its errors stay generic, so their effect is unknown.
-        target.write_text(text.replace(args["old_text"], args["new_text"], 1))
-        written(target)
-        return {"edited": args["path"]}
+        return await mutate(args, "edited")
 
     string, integer, boolean = {"type": "string"}, {"type": "integer", "minimum": 1}, {"type": "boolean"}
+    observation_schema = object_schema({
+        "kind": {"const": "local-file-v1"}, "workspace": string, "path": string,
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "observed_at": {"type": "string", "minLength": 1},
+        "scope": {"anyOf": [{"type": "null"}, {"type": "array", "items": string}]},
+    }, ["kind", "workspace", "path", "sha256", "observed_at", "scope"])
     registry.add(Tool(
         "list_files",
         "List files in the workspace. Set recursive to true to include every subfolder. Set details to true "
@@ -429,8 +482,9 @@ def local_tools(registry, workspace, untrusted_paths=()):
     ))
     registry.add(Tool(
         "read_file",
-        "Read a workspace text or PDF file. Long files come back in parts: use start_line to continue.",
-        object_schema({"path": string, "start_line": integer, "max_lines": integer}, ["path"]),
+        "Read a workspace text or PDF file with an exact byte revision observation. Long files come back in parts: use start_line to continue. Supply expected_revision to require fresh evidence.",
+        object_schema({"path": string, "start_line": integer, "max_lines": integer,
+                       "expected_revision": observation_schema}, ["path"]),
         read_file, False, private=True,
     ))
     registry.add(Tool(
@@ -445,25 +499,25 @@ def local_tools(registry, workspace, untrusted_paths=()):
     ))
     registry.add(Tool(
         "write_file",
-        "Create or overwrite a workspace text file",
-        object_schema({"path": string, "content": string}, ["path", "content"]),
+        "Create or overwrite a workspace text file. Unconditional legacy write unless expected_revision is supplied; host strict mode requires it for existing files.",
+        object_schema({"path": string, "content": string, "expected_revision": observation_schema}, ["path", "content"]),
         write_file,
     ))
     registry.add(Tool(
         "append_file",
-        "Add text to the end of a workspace file, creating it if needed",
-        object_schema({"path": string, "content": string}, ["path", "content"]),
+        "Add text to a workspace file, creating it if needed. Unconditional legacy write unless expected_revision is supplied; host strict mode requires it for existing files.",
+        object_schema({"path": string, "content": string, "expected_revision": observation_schema}, ["path", "content"]),
         append_file,
     ))
     registry.add(Tool(
         "edit_file",
-        "Replace one passage in a workspace file. old_text must appear exactly once.",
+        "Replace one passage in a workspace file. old_text must appear exactly once. Unconditional legacy edit unless expected_revision is supplied; host strict mode requires it.",
         object_schema(
-            {"path": string, "old_text": string, "new_text": string}, ["path", "old_text", "new_text"]
+            {"path": string, "old_text": string, "new_text": string, "expected_revision": observation_schema}, ["path", "old_text", "new_text"]
         ),
         edit_file,
     ))
-    # Only these handlers' own RejectedBeforeWrite settles a call as having written nothing.
+    # Only these handlers' own RejectedBeforeWrite settles a call as having changed no user data.
     registry._rejects_before_write.update((write_file, append_file, edit_file))
 
 

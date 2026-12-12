@@ -283,3 +283,33 @@ controls; hosted MCP/public-provider adapters; and semantic matching evaluation.
 No installation, sign-in, source request, model evaluation, outreach or application
 is authorized merely by this roadmap. Historical meeting-review and injection
 evidence remains unchanged and does not measure this new workflow.
+
+Explicit export completion verification is available offline:
+
+```sh
+atrm jobs shortlist --limit 3 --output shortlists/top3.json --verify
+atrm jobs verification RECEIPT_ID
+```
+
+`--verify` requires `--output`. It computes the report once from a consistent logical
+input snapshot and one as-of time, writes the private export, and checks its exact
+UTF-8 bytes at the requested workspace path. `completion` contains the receipt ID,
+original contract (including an absent limit), report, logical inputs, SHA-256 digest,
+as-of and observation times, and typed acceptance evidence. Receipts are private,
+append-only records in the existing job store. They do not attest current posting
+validity or semantic job suitability.
+
+`verification` returns immutable `historical` proof alongside a new `current` check.
+Altered bytes fail; missing evidence is unknown; changed logical inputs make current
+acceptance unknown even when the old bytes remain intact. It never regenerates the
+report against later inputs or time. Both explicit operations exit nonzero when
+current acceptance is failed or unknown. Without `--verify`, output is unchanged.
+
+Application code can bind a `CompletionCheck` with an original JSON contract and a
+host checker, then pass it as `completion=` to `Agent.run` or `Live.ask`. A run's
+`status` describes model termination; its separate `verification` is
+`not_requested`, `verified`, `failed`, or `unknown`, with a reason and evidence.
+Checkers observe host evidence and run once. Model text cannot select the checker,
+approve its own work, or alter the contract. Ordinary chat has no acceptance
+contract. No automatic repair, additional model call, write permission or recovery
+replay is introduced by verification.

@@ -119,3 +119,58 @@ Workspace text, the selected skill, the conversation history and tool results ar
 The workspace check stops path traversal, symlink escapes and hidden files for the built-in tools. It is not an operating system sandbox. There is no shell tool. A tool call times out after 60 seconds; web research, sub-agents and reader questions have longer limits. Files over 5 MB are not opened, one read returns at most 40,000 characters, and a larger tool result is moved to the scratchpad. Memory search and tool selection match words, not meaning, so they find what shares vocabulary with the question. Run one writer per session at a time.
 
 A model can still be persuaded by text in a document; what stops the damage is that actions need approval and allowlists are suspended once outside content is read. Files in the workspace are treated as your own unless ATRM wrote them in a tainted session or they sit in a folder listed in `untrusted_paths`. The protection does not cover what the agent says: a hostile document can still make an answer wrong.
+
+### Revision-bound local edits
+
+Set the top-level host setting `require_local_revisions = true` in `atrm.toml`
+(before any TOML tables) to require revision preconditions for existing-file
+`write_file`, `append_file` and `edit_file` calls in both CLI and web sessions.
+The default is `false` for compatibility: calls without `expected_revision` are
+unconditional legacy writes. New file creation remains possible in strict mode.
+Model tool arguments cannot change this host setting.
+
+Call `read_file` with `{"path": "notes/brief.txt"}`, then pass its complete
+`observation` object as `expected_revision` to a local edit. The reference binds
+workspace identity, canonical relative path, exact byte SHA-256, current tool
+scope and observation time. The text preview may be truncated or decoded with
+replacement characters; the digest covers the entire original byte sequence.
+Missing files, hidden paths, workspace escapes, stale bytes and changed bindings
+are rejected before content or taint changes. A changed revision needs a new
+observation. A successful revisioned write, append or edit returns the new
+post-commit observation as `revision` (captured under the writer lock), which can
+be passed as the next `expected_revision`. Calls without `expected_revision` keep
+their legacy result shape. Rejections retain conservative unknown-effect journal handling.
+
+`read_file` with `expected_revision` rechecks current path access, scope and
+exact bytes before reusing local evidence. Host code can also use
+`LocalRevisions.check(reference)` to obtain `fresh`, `stale` or `unverifiable`
+without returning source text. Permission and freshness are separate requirements:
+a reference never grants access. Unsupported remote revision references return
+`unverifiable`; they do not count as fresh. This does not replace Google's existing
+ETag/If-Match checks. Observation text remains source data under the existing
+provenance/quarantine rules. References travel in ordinary tool results; no second
+content store is created. Current artifact checks also carry this reference;
+historical verification receipts are never rewritten by rechecking.
+
+Local tool writers across sessions serialize with a workspace cooperative lock.
+Writes, appends and edits use private temporary files and atomic replacement.
+The new file keeps the existing permission mode, owner/group and, where the
+platform exposes them to Python, extended attributes; it gets a fresh
+modification time, as an ordinary write would, so `list_files` recency stays
+accurate. ACLs and file flags are not copied. Some host Python builds (including
+common macOS builds) provide no `os.listxattr`; there, extended attributes are
+silently dropped by atomic replacement rather than causing a safe failure. Hard-link aliases retain the old
+inode. If ownership cannot be preserved (for example, an unprivileged user
+editing a group-writable file owned by another user), the write fails and the
+file is left unchanged; ATRM does not change the owner or fall back to an
+in-place write. This is a known difference from the earlier in-place tools.
+Paths keep their earlier canonicalization: benign internal parents such as
+`notes/../a.txt` resolve to `a.txt`, and symlinks inside the workspace work,
+while explicit hidden names, targets that resolve to hidden paths and workspace
+escapes are refused.
+Cancellation while waiting for the lock performs no write;
+once replacement begins it and taint bookkeeping run synchronously, without a
+background writer. A failure after replacement remains an unknown effect.
+Atomic replacement and cooperative locking do **not** provide filesystem
+compare-and-swap against manual writers that ignore the lock, including concurrent
+path or symlink replacement. Recheck evidence before each reuse.
