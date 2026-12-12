@@ -14,6 +14,8 @@ import anthropic
 
 from . import providers
 from .agent import Agent, Usage, compact
+from .budget import BudgetError, BudgetLedger, BudgetPolicy
+from .children import ChildConflict, ChildJobs
 from .context import Scratchpad, scratch_tools
 from .google import TOOL_NAMES as GOOGLE_TOOLS
 from .google_actions import WRITE_TOOL_NAMES
@@ -94,6 +96,7 @@ subagents = true
 subagent_model = ""                # empty means the same model; a smaller one is cheaper
 subagent_max_steps = 10
 max_subagents = 8                  # per task
+subagent_max_attempts = 2          # each sub-agent job is recorded; an interrupted one can be retried with `atrm recovery retry-child` up to this many attempts in all
 
 # Prices per million tokens, used only to print what a run cost. These are Claude Sonnet 5.5's;
 # change them with the model, or delete the block to hide the cost. The small_ prices are for
@@ -106,6 +109,27 @@ cache_read = 0.10
 small_input = 0.10
 small_output = 0.50
 web_search = 0.01
+
+# Request budget (off unless enabled): a local, conservative spending guard shared by every model
+# request of one task (the agent, summaries, the quarantine reader, web research and sub-agents).
+# It is not a billing limit enforced by the provider. Each request reserves its share before it is
+# sent and is settled from the usage the provider reports; unknown usage stops the budget. Rates
+# are yours to enter for each model used, in dollars per million tokens (web_search per search),
+# and nothing is assumed for a model or a rate you leave out: such requests are refused.
+# [budget]
+# enabled = true
+# max_requests = 60
+# max_input_tokens = 3000000
+# max_output_tokens = 200000
+# max_spend = 2.0
+# deadline_seconds = 1800
+# [budget.models."your-model"]
+# reserve_input_tokens = 160000    # the most input one request is assumed to send; more is an overrun
+# input = 0.0
+# output = 0.0
+# cache_read = 0.0
+# cache_write = 0.0
+# web_search = 0.0
 
 # Google: read access to Gmail, Calendar and Drive; Calendar/Drive writes are opt-in. Create an OAuth client of type
 # "Desktop app" in Google Cloud, download its JSON next to this file, then run
@@ -292,6 +316,7 @@ def load_config(path):
         raise UserError(f"{path.name}: {error}.") from None
     if not 1 <= config.get("max_steps", 20) <= 100:
         raise UserError("max_steps must be between 1 and 100")
+    budget_policy(config, path.name)
     load_env(path.parent / ".env")
     return config, path.parent
 
@@ -311,6 +336,14 @@ def model_client(config, max_retries=2, **options):
     if chosen == "gemini":
         return providers.GeminiClient(base_url=config.get("base_url") or None, max_retries=max_retries, **options)
     return anthropic.AsyncAnthropic(max_retries=max_retries, **options)
+
+
+def budget_policy(config, where="atrm.toml"):
+    """The request budget from [budget], or None when it is not enabled."""
+    try:
+        return BudgetPolicy.from_config(config.get("budget"))
+    except ValueError as error:
+        raise UserError(f"{where}: {error}.") from None
 
 
 def research_model(config):
@@ -334,7 +367,7 @@ def prices(config):
     return pricing
 
 
-MODEL_ERRORS = (anthropic.APIError, providers.ModelError)
+MODEL_ERRORS = (anthropic.APIError, providers.ModelError, BudgetError)
 
 
 def make_approver(yes):
@@ -631,10 +664,13 @@ class Live:
         """Run one task in this session: summarise first if the history is long, save after every
         step, and leave a one-line record of the run in memory."""
         spent = Usage()
+        # A newly accepted task gets its own request budget, which the summary below draws on too.
+        budgets = getattr(self.agent, "budgets", None)
+        budget = self.budget = budgets.open() if budgets is not None else None
         if self.messages and (compact_first or self.context_tokens > self.compact_at):
             self.archive(self.messages)
             self.messages = await compact(self.client, self.config["model"], self.messages,
-                                          self.scratchpad.notes(), usage=spent)
+                                          self.scratchpad.notes(), usage=spent, budget=budget)
             self.context_tokens = 0
             self.save()
         steps = []
@@ -645,7 +681,8 @@ class Live:
 
         try:
             result = await self.agent.run(task, self.messages, skill, on_step=keep,
-                                          **({"completion": completion} if completion is not None else {}))
+                                          **({"completion": completion} if completion is not None else {}),
+                                          **({"budget": budget} if budget is not None else {}))
         except BaseException as stopped:
             # Stopped part-way: carry on from what was saved, not from before the task began.
             self.messages, self.context_tokens = load_session(self.state)
@@ -786,7 +823,13 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
     # Outside content returned just before an interruption, which the saved file may not record.
     restore_taint(taint, journal.outcomes(messages)[1])
     compact_at = config.get("compact_at_tokens", 150000)
-    live = Live(name=name, config=config, base=base, registry=registry, taint=taint, store=store,
+    policy = budget_policy(config)
+    budgets = BudgetLedger(journal.path, name, policy) if policy is not None else None
+    children = ChildJobs(journal.path, name)
+    options = dict(client_options or {})
+    if policy is not None:
+        options["max_retries"] = 0  # a retry the client makes on its own could not be counted
+    live = Live(budget=None, name=name, config=config, base=base, registry=registry, taint=taint, store=store,
                 scratchpad=scratchpad, skills=skills, state=state, messages=messages,
                 context_tokens=context_tokens, compact_at=compact_at, pricing=prices(config),
                 note=note, google_services=google_services, drawing=drawing, journal=journal)
@@ -794,7 +837,7 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
         async with (
             MCPConnections(config.get("mcp_servers", {}), registry, base,
                            token_store=config.get("token_store", "keychain")) as connections,
-            model_client(config, **(client_options or {})) as client,
+            model_client(config, **options) as client,
         ):
             context = "Your workspace is a folder of the user's files. Paths are relative to it." + google_note
             if connections.failed:
@@ -811,7 +854,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
                 max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=live.archive,
                 quarantine=quarantine, reader_model=helper_model(config, config.get("subagent_model")),
                 vault=Vault(state_dir(base) / "quarantine" / name), observe=observe, presenting=guide,
-                journal=journal,
+                journal=journal, budgets=budgets, children=children,
+                max_child_attempts=config.get("subagent_max_attempts", 2),
             )
             if quarantine != "off":
                 agent.enable_reader()
@@ -911,11 +955,62 @@ def open_journal(base, name, lock=True):
                       settled=google_settled(base))
 
 
+def show_budgets(path, session):
+    from .budget import describe, read_budgets
+
+    found = read_budgets(path, session)
+    print("Request budgets (a local conservative spending guard, not a provider-enforced billing limit):")
+    for summary in found:
+        for line in describe(summary):
+            print(line)
+    if not found:
+        print("    none recorded")
+
+
+def show_children(path, session):
+    from .children import describe, read_children
+
+    found = read_children(path, session)
+    print("Sub-agent jobs:")
+    for job in found:
+        for line in describe(job):
+            print(line)
+    if not found:
+        print("    none recorded")
+
+
+async def retry_child_command(args, config, base):
+    """Run the next attempt of an interrupted or failed sub-agent job, explicitly."""
+    if not (args.session and args.job):
+        raise UserError("Give the exact --session and --job shown by `atrm recovery --children`.")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.session):
+        raise UserError("Session name must contain only letters, digits, underscores or hyphens")
+    need_key(base, config)
+    async with open_session(config, base, args.session, make_approver(False), attended=False,
+                            note=lambda text: print(text, file=sys.stderr), trace=tracer(True)) as live:
+        try:
+            attempt, text = await live.agent.retry_child(args.job)
+        except (LookupError, ChildConflict) as error:
+            raise UserError(str(error).strip("'\"")) from None
+        except MODEL_ERRORS as error:
+            raise UserError(f"{explain(error)} The attempt's charges are kept.") from None
+    print(f"Sub-agent job {args.job}, attempt {attempt}, finished. Its receipt is kept; the conversation "
+          "already records the original call as interrupted, so pass these findings on yourself if needed.")
+    print(text)
+    return 0
+
+
 def recovery_command(args, base):
     """Show calls whose outcome is unknown, or release one after the user has inspected it."""
     if args.session and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.session):
         raise UserError("Session name must contain only letters, digits, underscores or hyphens")
     path = state_dir(base) / "run-journal.sqlite"
+    if getattr(args, "budgets", False) or getattr(args, "children", False):
+        if getattr(args, "budgets", False):
+            show_budgets(path, args.session)
+        if getattr(args, "children", False):
+            show_children(path, args.session)
+        return 0
     if args.action == "resolve":
         if not (args.session and args.call and args.binding):
             raise UserError("Give the exact --session, --call and --binding shown by `atrm recovery`.")
@@ -966,6 +1061,8 @@ async def run(args):
     if args.command == "memory":
         return memory_command(args, base)
     if args.command == "recovery":
+        if args.action == "retry-child":
+            return await retry_child_command(args, config, base)
         return recovery_command(args, base)
     if args.command == "ui":
         need_key(base, config)
@@ -1060,12 +1157,15 @@ def main(argv=None):
     web.add_argument("--dev", action="store_true", help="for working on the interface: allow the Vite dev server")
     recovery = sub.add_parser("recovery", help="Show interrupted tool calls whose outcome is unknown, "
                                                 "or release one after checking it")
-    recovery.add_argument("action", nargs="?", default="status", choices=["status", "resolve"])
+    recovery.add_argument("action", nargs="?", default="status", choices=["status", "resolve", "retry-child"])
     recovery.add_argument("--session", help="only this session (required to resolve)")
     recovery.add_argument("--call", help="the exact call id to resolve")
     recovery.add_argument("--binding", help="the exact binding hash shown by `atrm recovery`")
     recovery.add_argument("--run", help="the run id, when the same call appears in more than one run")
     recovery.add_argument("--all", action="store_true", help="include calls already released")
+    recovery.add_argument("--budgets", action="store_true", help="show request budgets: used, remaining and charges")
+    recovery.add_argument("--children", action="store_true", help="show recorded sub-agent jobs and their receipts")
+    recovery.add_argument("--job", help="the sub-agent job id to retry (with retry-child)")
     actions = sub.add_parser("actions", help="Show the record of actions that changed or sent something")
     actions.add_argument("--count", type=int, default=20)
     plan = sub.add_parser("context", help="Show what would be sent for a task, without calling the model")

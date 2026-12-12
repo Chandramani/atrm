@@ -60,6 +60,7 @@ subagents = true
 subagent_model = ""                # empty means the same model; a smaller one is cheaper
 subagent_max_steps = 10
 max_subagents = 8                  # per task
+subagent_max_attempts = 2          # each sub-agent job is recorded; an interrupted one can be retried with `atrm recovery retry-child` up to this many attempts in all
 
 # Prices per million tokens, used only to print what a run cost. These are Claude Sonnet 5.5's;
 # change them with the model, or delete the block to hide the cost. The small_ prices are for
@@ -72,6 +73,27 @@ cache_read = 0.10
 small_input = 0.10
 small_output = 0.50
 web_search = 0.01
+
+# Request budget (off unless enabled): a local, conservative spending guard shared by every model
+# request of one task (the agent, summaries, the quarantine reader, web research and sub-agents).
+# It is not a billing limit enforced by the provider. Each request reserves its share before it is
+# sent and is settled from the usage the provider reports; unknown usage stops the budget. Rates
+# are yours to enter for each model used, in dollars per million tokens (web_search per search),
+# and nothing is assumed for a model or a rate you leave out: such requests are refused.
+# [budget]
+# enabled = true
+# max_requests = 60
+# max_input_tokens = 3000000
+# max_output_tokens = 200000
+# max_spend = 2.0
+# deadline_seconds = 1800
+# [budget.models."your-model"]
+# reserve_input_tokens = 160000    # the most input one request is assumed to send; more is an overrun
+# input = 0.0
+# output = 0.0
+# cache_read = 0.0
+# cache_write = 0.0
+# web_search = 0.0
 
 # Google: read access to Gmail, Calendar and Drive; Calendar/Drive writes are opt-in. Create an OAuth client of type
 # "Desktop app" in Google Cloud, download its JSON next to this file, then run

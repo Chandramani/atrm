@@ -224,6 +224,11 @@ class Thread:
                           "input_tokens": used.input_tokens + used.cache_read_tokens + used.cache_write_tokens + used.side_input_tokens,
                           "cached_tokens": used.cache_read_tokens, "output_tokens": used.output_tokens + used.side_output_tokens,
                           "cost": round(cost, 4) if cost is not None else None, "status": result.status}
+            budget = getattr(self.live, "budget", None)
+            if budget is not None:  # read-only: what this task's request budget used and has left
+                summary = budget.summary()
+                self.usage["budget"] = {key: summary[key] for key in
+                                        ("budget_id", "state", "stop_reason", "used", "limits", "remaining", "note")}
             self.queue.put_nowait(("finished", result))
         except cli.MODEL_ERRORS as error:
             self.queue.put_nowait(("error", cli.explain(error)))

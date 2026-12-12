@@ -18,10 +18,12 @@ MAX_FILE_BYTES = 5_000_000  # larger files are not opened at all
 
 
 class RejectedBeforeWrite(ValueError):  # noqa: N818 - reads as the observed error kind
-    """A builtin workspace tool refused its arguments before touching any file.
+    """A builtin workspace tool refused its arguments before mutating any user file or data.
 
     Raised only by host code in `local_tools`, at checks that run before the first mkdir, open or
-    write. The registry honours it only for the handlers `local_tools` registered: the same class
+    write of user data. The "no effect" claim covers user files and data only: internal metadata
+    such as the writer's .atrm-write.lock and journal rows may still have been created or touched.
+    The registry honours it only for the handlers `local_tools` registered: the same class
     raised by any other handler, and any returned result field, still leaves the effect unknown.
     `shown_as` keeps the observed error text exactly as it was ("ValueError: ...").
     """
@@ -138,7 +140,8 @@ class Registry:
         # Called with (name, arguments) when a started handler raises, times out or returns an error.
         # The error becomes the observed result, but it is not evidence that nothing happened.
         self.after_unsettled = None
-        # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any write.
+        self.revisions = None  # the workspace's LocalRevisions, once local tools are added
+        # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any user-data write.
         self._rejects_before_write = set()
 
     def add(self, tool):
@@ -293,6 +296,7 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
     outside_folders = [str(folder).strip("/") for folder in untrusted_paths if str(folder).strip("/")]
 
     revisions = LocalRevisions(root, lambda: registry.scope)
+    registry.revisions = revisions  # how a sub-agent's local sources are rechecked later
 
     def safe(path):
         """The canonical workspace path. Its refusals (escape, hidden) are known pre-write rejections;
@@ -511,7 +515,7 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
         ),
         edit_file,
     ))
-    # Only these handlers' own RejectedBeforeWrite settles a call as having written nothing.
+    # Only these handlers' own RejectedBeforeWrite settles a call as having changed no user data.
     registry._rejects_before_write.update((write_file, append_file, edit_file))
 
 
