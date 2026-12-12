@@ -212,7 +212,7 @@ def save_google_writes(path, services):
     path.write_text(tomlkit.dumps(document))
 
 
-def save_model(path, provider, model):
+def save_model(path, provider, model, *, engine="api"):
     """Change the provider and the model in atrm.toml. The prices there were entered for the
     model in use before, so they are marked as that model's and not applied to another."""
     import tomlkit
@@ -227,5 +227,6 @@ def save_model(path, provider, model):
     if pricing is not None and before and before != model and "for_model" not in pricing:
         pricing["for_model"] = before
     document["provider"] = provider
+    document["engine"] = engine
     document["model"] = model
     path.write_text(tomlkit.dumps(document))

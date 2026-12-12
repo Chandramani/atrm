@@ -74,7 +74,7 @@ web_research_model = ""            # the main model reads the pages, or name a s
 OPENAI_API_KEY=...                 # or GEMINI_API_KEY=...
 ```
 
-`atrm doctor --live` then makes one small call to check the key and the model. In the web interface the same change is made under **Settings → Model**.
+`atrm doctor --live` then makes one small call to check the key and the model. In the web interface the same change is made under **Settings → Engine & model**.
 
 When the model is changed from the page, the prices under `[pricing]` are marked as the earlier model's (`for_model`), and no cost is shown until you enter the new model's prices and remove or update that line. A smaller model named for web research or sub-agents is ignored if it plainly belongs to another provider.
 
@@ -85,6 +85,35 @@ Everything else is the same: tools, approvals, the handling of outside content, 
 - **OpenAI-compatible servers.** With OpenAI itself he uses its Responses API, which its current models need for tool calls. `base_url` points him at another server that speaks the older Chat Completions API, such as a local model: `base_url = "http://localhost:11434/v1"`. No key is needed when `base_url` is set. Web research needs OpenAI itself. A model has to be good at calling tools for him to be useful.
 - **How it is built.** The agent is written against one interface, Anthropic's `messages.create`. `providers.py` presents that interface for each other provider and translates every request and reply, so nothing else in the code knows which provider is in use. It calls the providers' web APIs directly and adds no dependency.
 
+## Without an API key: Claude Code or Codex
+
+If you already use Claude Code (with a Claude plan) or Codex (with a ChatGPT plan) on this machine, he can run on that sign-in instead of an API key. Set the engine in `atrm.toml`, or start a new folder with it:
+
+```sh
+atrm init --engine claude-code     # or --engine codex
+atrm doctor --live                 # checks the program is installed and signed in, then makes one small call
+```
+
+```toml
+engine = "claude-code"             # "codex", or "api" (the default) for a provider API key
+model = "sonnet"                   # Claude Code: sonnet, opus or haiku. Codex: a ChatGPT model, e.g. gpt-6.2-astra
+# engine_path = "/path/to/claude"  # only if ATRM cannot find the program
+# engine_timeout_seconds = 1800    # the longest one task may take, approvals included
+```
+
+In the web interface the same choice is under **Settings → Engine & model**, which shows whether each program is installed and signed in. Nothing goes in `.env`, and ATRM never reads or copies the program's own sign-in.
+
+**What stays the same.** The engine supplies only the model. It is started with all of its own tools turned off (no shell, file editing, web search, apps or MCP servers of its own) and is given ATRM's tools instead. Every call it makes comes back to ATRM, which checks it, asks for your approval, runs it and records it exactly as with an API key: allowlists, outside-content marking and quarantine, the action log, run receipts and recovery all apply. A refused or denied call is reported back to the model as such. Sessions are saved in the usual format, so a conversation can move between engines.
+
+**What is different.**
+
+- **Usage.** Requests count against your Claude or ChatGPT plan's limits. There is no per-request cost, so no price is shown, and `[budget]` (which meters API requests) must be off.
+- **Steps.** `max_steps` limits ATRM tool calls per task. The engine runs its own loop between them.
+- **Web research.** `web_research` uses the provider API's search, so it is not offered. Add a read-only search MCP server instead.
+- **Speed.** Each task starts the program afresh (a few seconds). Sub-agents and the quarantine reader each make their own short call.
+- **Finding the program.** ATRM looks at `engine_path`, then `ATRM_CLAUDE_PATH` / `ATRM_CODEX_PATH`, then `PATH`, then where the installers and desktop apps put it (for Codex, inside the ChatGPT or Codex app).
+- **How it is built.** `local_engines.py` finds and checks the programs. Codex runs as `codex app-server` with ATRM's tools given as dynamic tools (`codex_engine.py`). Claude Code runs in print mode with ATRM's tools on a private MCP server, `engine_mcp.py`, that hands each call back to ATRM over a local socket (`claude_engine.py`).
+
 ## Settings
 
 `atrm.toml`, with paths relative to the file:
@@ -92,6 +121,8 @@ Everything else is the same: tools, approvals, the handling of outside content, 
 | Setting | Meaning |
 |---|---|
 | `model` | The model to use. The example uses `claude-sonnet-5-5`. |
+| `engine` | `api` (default: a provider API key in `.env`), `claude-code` or `codex` (that program's own sign-in, no key). See [without an API key](#without-an-api-key-claude-code-or-codex). |
+| `engine_path`, `engine_timeout_seconds` | Where the `claude` or `codex` program is, if ATRM cannot find it, and the longest one task may run on it (default 1800). |
 | `workspace` | The only folder the built-in file tools can read or change |
 | `skills_dir` | Your own skills |
 | `max_steps` | Model turns per task, 1 to 100 |

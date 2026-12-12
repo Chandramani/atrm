@@ -270,8 +270,8 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
             )}
             {usage.steps ? (
               <span className="atrm-pill">
-                {usage.steps} steps · {Number(usage.input_tokens).toLocaleString()} in · {Number(usage.output_tokens).toLocaleString()} out
-                {usage.cost != null ? ` · est. $${Number(usage.cost).toFixed(3)}` : " · cost unavailable"}
+                {usage.steps} {state.engine && state.engine !== "api" ? "tool call" : "step"}{usage.steps === 1 ? "" : "s"} · {usage.usage_complete === false ? "usage incomplete" : `${Number(usage.input_tokens).toLocaleString()} in · ${Number(usage.output_tokens).toLocaleString()} out`}
+                {usage.cost != null ? ` · est. $${Number(usage.cost).toFixed(3)}` : state.engine && state.engine !== "api" ? " · subscription usage" : " · cost unavailable"}
               </span>
             ) : null}
             {skill ? (
@@ -471,7 +471,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
       {view === "settings" ? (
         <>
           <Model status={model} call={call} onChange={onChange} />
-          <RuntimeSettings call={call} onChange={onChange} />
+          <RuntimeSettings call={call} onChange={onChange} engine={model?.engine} />
           <section>
             <h3>Session</h3>
             <div className="atrm-row"><span>Name</span><code title={session ?? info.session}>{session ?? info.session ?? "not started"}</code></div>
