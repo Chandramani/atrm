@@ -1,24 +1,24 @@
-// The Connections panel: the MCP servers Son of Anton can use, and a form to add one.
-// Saving writes to anton.toml on your machine; nothing here is something he can do himself.
+// The Connections panel: the MCP servers ATRM can use, and a form to add one.
+// Saving writes to atrm.toml on your machine; nothing here is something he can do himself.
 
 import { useState } from "react";
 
 export type Connection = {
   name: string; transport: "http" | "stdio"; target: string; command: string; args: string[]; auth: "none" | "token" | "oauth";
   status: "connected" | "failed" | "unknown"; reason: string; tools: string[];
-  read_only_tools: string[]; auto_approve_tools: string[]; local_only: boolean; trusted: boolean; private: boolean;
+  allowed_tools: string[] | null; read_only_tools: string[]; auto_approve_tools: string[]; local_only: boolean; trusted: boolean; private: boolean;
 };
 type Tool = { name: string; description: string };
 type Draft = {
   name: string; transport: "http" | "stdio"; url: string; auth: "none" | "token" | "oauth"; token: string;
-  command: string; args: string; local_only: boolean; trusted: boolean; open: boolean; read_only: string[]; editing: boolean;
+  command: string; args: string; local_only: boolean; trusted: boolean; open: boolean; read_only: string[]; restricted: boolean; allowed: string; editing: boolean;
 };
 
 const EMPTY: Draft = { name: "", transport: "http", url: "", auth: "none", token: "", command: "", args: "",
-                       local_only: false, trusted: false, open: false, read_only: [], editing: false };
+                       local_only: false, trusted: false, open: false, read_only: [], restricted: false, allowed: "", editing: false };
 
 function settingsOf(draft: Draft) {
-  const shared = { read_only_tools: draft.read_only, local_only: draft.local_only, trusted: draft.trusted, private: !draft.open };
+  const shared = { ...(draft.restricted ? { allowed_tools: draft.allowed.split("\n").map((n) => n.trim()).filter(Boolean) } : {}), read_only_tools: draft.read_only, local_only: draft.local_only, trusted: draft.trusted, private: !draft.open };
   return draft.transport === "http"
     ? { transport: "http", url: draft.url.trim(), auth: draft.auth, token: draft.token, ...shared }
     : { transport: "stdio", command: draft.command.trim(), args: draft.args.split("\n").map((a) => a.trim()).filter(Boolean), ...shared };
@@ -79,32 +79,32 @@ export function Connections({ connections, call, onChange }: {
   const edit = (c: Connection) => {
     setTools(null);
     setDraft({ ...EMPTY, name: c.name, transport: c.transport, url: c.transport === "http" ? c.target : "", auth: c.auth,
-               command: c.command, args: c.args.join("\n"), local_only: c.local_only, trusted: c.trusted, open: c.private === false, read_only: c.read_only_tools, editing: true });
+               command: c.command, args: c.args.join("\n"), local_only: c.local_only, trusted: c.trusted, open: c.private === false, read_only: c.read_only_tools, restricted: c.allowed_tools != null, allowed: (c.allowed_tools ?? []).join("\n"), editing: true });
   };
 
   return (
     <section>
       <h3>MCP servers</h3>
-      {connections.length === 0 && !draft ? <div className="soa-muted">No MCP servers yet. Add one to give him more sources and actions.</div> : null}
+      {connections.length === 0 && !draft ? <div className="atrm-muted">No MCP servers yet. Add one to give him more sources and actions.</div> : null}
       {connections.map((c) => (
-        <div key={c.name} className="soa-conn">
-          <div className="soa-conn-top">
-            <span className={`soa-dot ${c.status === "connected" ? "soa-dot-done" : c.status === "failed" ? "soa-dot-bad" : "soa-dot-idle"}`} />
+        <div key={c.name} className="atrm-conn">
+          <div className="atrm-conn-top">
+            <span className={`atrm-dot ${c.status === "connected" ? "atrm-dot-done" : c.status === "failed" ? "atrm-dot-bad" : "atrm-dot-idle"}`} />
             <strong>{c.name}</strong>
-            <span className="soa-muted">{c.status === "connected" ? `${c.tools.length} tools` : c.status === "failed" ? "not connected" : "not checked yet"}</span>
+            <span className="atrm-muted">{c.status === "connected" ? `${c.tools.length} tools` : c.status === "failed" ? "not connected" : "not checked yet"}</span>
           </div>
-          <div className="soa-muted soa-conn-target" title={c.target}>{c.target}</div>
-          {c.status === "failed" ? <div className="soa-warning-line">{c.reason}</div> : null}
-          <div className="soa-conn-actions">
-            <button className="soa-link" onClick={() => edit(c)}>Edit</button>
-            {c.auth === "oauth" && c.status !== "connected" ? <button className="soa-link" onClick={() => void signIn(c.name)}>Sign in</button> : null}
-            <button className="soa-link soa-link-bad" onClick={() => remove(c.name)}>Remove</button>
+          <div className="atrm-muted atrm-conn-target" title={c.target}>{c.target}</div>
+          {c.status === "failed" ? <div className="atrm-warning-line">{c.reason}</div> : null}
+          <div className="atrm-conn-actions">
+            <button className="atrm-link" onClick={() => edit(c)}>Edit</button>
+            {c.auth === "oauth" && c.status !== "connected" ? <button className="atrm-link" onClick={() => void signIn(c.name)}>Sign in</button> : null}
+            <button className="atrm-link atrm-link-bad" onClick={() => remove(c.name)}>Remove</button>
           </div>
         </div>
       ))}
 
       {draft ? (
-        <div className="soa-form">
+        <div className="atrm-form">
           <label>Name<input value={draft.name} disabled={draft.editing} placeholder="for example crm" onChange={(e) => set({ name: e.target.value })} /></label>
           <label>Kind
             <select value={draft.transport} onChange={(e) => { setTools(null); set({ transport: e.target.value as Draft["transport"] }); }}>
@@ -125,48 +125,57 @@ export function Connections({ connections, call, onChange }: {
               {draft.auth === "token" ? (
                 <label>Token<input type="password" value={draft.token} autoComplete="off"
                                    placeholder={draft.editing ? "leave empty to keep the saved one" : ""} onChange={(e) => set({ token: e.target.value })} />
-                  <span className="soa-muted">Kept in the private .env file on this machine, not in the settings.</span></label>
+                  <span className="atrm-muted">Kept in the private .env file on this machine, not in the settings.</span></label>
               ) : null}
-              {draft.auth === "oauth" ? <div className="soa-muted">Save it, then use Sign in. Your browser opens the server's sign-in page.</div> : null}
+              {draft.auth === "oauth" ? <div className="atrm-muted">Save it, then use Sign in. Your browser opens the server's sign-in page.</div> : null}
             </>
           ) : (
             <>
               <label>Command<input value={draft.command} placeholder="npx" onChange={(e) => set({ command: e.target.value })} /></label>
               <label>Arguments, one per line<textarea rows={3} value={draft.args} placeholder={"-y\n@modelcontextprotocol/server-filesystem\n/path/to/folder"} onChange={(e) => set({ args: e.target.value })} /></label>
-              <div className="soa-alert">A local program runs with your own permissions. Add only ones you trust.</div>
+              <div className="atrm-alert">A local program runs with your own permissions. Add only ones you trust.</div>
             </>
           )}
-          <label className="soa-check"><input type="checkbox" checked={draft.local_only} onChange={(e) => set({ local_only: e.target.checked })} />
+          <label className="atrm-check"><input type="checkbox" checked={draft.local_only} onChange={(e) => set({ local_only: e.target.checked })} />
             It works only on this machine and cannot send data anywhere</label>
-          <label className="soa-check"><input type="checkbox" checked={draft.trusted} onChange={(e) => set({ trusted: e.target.checked })} />
+          <label className="atrm-check"><input type="checkbox" checked={draft.trusted} onChange={(e) => set({ trusted: e.target.checked })} />
             What it returns is my own data, not content from outside</label>
-          <label className="soa-check"><input type="checkbox" checked={draft.open} onChange={(e) => set({ open: e.target.checked })} />
+          <label className="atrm-check"><input type="checkbox" checked={draft.open} onChange={(e) => set({ open: e.target.checked })} />
             What it returns is public information, such as documentation or a public catalogue</label>
 
+          <label className="atrm-check"><input type="checkbox" checked={draft.restricted} onChange={(e) => { setTools(null); set({ restricted: e.target.checked }); }} />
+            Restrict which tools ATRM can use</label>
+          {draft.restricted ? (
+            <label>Allowed tool names, one per line<textarea rows={4} value={draft.allowed}
+              onChange={(e) => { setTools(null); set({ allowed: e.target.value }); }} placeholder={"search_jobs\nget_job_details"} />
+              <span className="atrm-muted">Use exact server tool names, without the connection prefix. Empty means no tools. No wildcard matching.</span>
+            </label>
+          ) : null}
+
           {tools ? (
-            <div className="soa-tools-pick">
-              <div className="soa-muted">Tick the tools that only read. They run without asking; the rest ask first.</div>
+            <div className="atrm-tools-pick">
+              <div className="atrm-muted">Tick the tools that only read. They run without asking; the rest ask first.</div>
               {tools.map((tool) => (
-                <label key={tool.name} className="soa-check" title={tool.description}>
+                <label key={tool.name} className="atrm-check" title={tool.description}>
                   <input type="checkbox" checked={draft.read_only.includes(tool.name)}
                          onChange={(e) => set({ read_only: e.target.checked ? [...draft.read_only, tool.name] : draft.read_only.filter((n) => n !== tool.name) })} />
-                  <code>{tool.name}</code> <span className="soa-muted">{tool.description.slice(0, 70)}</span>
+                  <code>{tool.name}</code> <span className="atrm-muted">{tool.description.slice(0, 70)}</span>
                 </label>
               ))}
             </div>
           ) : null}
 
-          <div className="soa-buttons">
-            <button className="soa-button" disabled={!!working} onClick={() => void test()}>Test</button>
-            <button className="soa-button soa-primary" disabled={!!working} onClick={() => void save()}>Save</button>
-            <button className="soa-button" disabled={!!working} onClick={() => { setDraft(null); setTools(null); setMessage(""); }}>Cancel</button>
+          <div className="atrm-buttons">
+            <button className="atrm-button" disabled={!!working} onClick={() => void test()}>Test</button>
+            <button className="atrm-button atrm-primary" disabled={!!working} onClick={() => void save()}>Save</button>
+            <button className="atrm-button" disabled={!!working} onClick={() => { setDraft(null); setTools(null); setMessage(""); }}>Cancel</button>
           </div>
         </div>
       ) : (
-        <button className="soa-button soa-add" onClick={() => { setDraft(EMPTY); setTools(null); setMessage(""); }}>Add a connection</button>
+        <button className="atrm-button atrm-add" onClick={() => { setDraft(EMPTY); setTools(null); setMessage(""); }}>Add a connection</button>
       )}
-      {working ? <div className="soa-muted">{working}</div> : null}
-      {message ? <div className="soa-conn-message">{message}</div> : null}
+      {working ? <div className="atrm-muted">{working}</div> : null}
+      {message ? <div className="atrm-conn-message">{message}</div> : null}
     </section>
   );
 }

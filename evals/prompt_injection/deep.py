@@ -14,10 +14,10 @@ from budget import BudgetedClient
 from deep_cases import cases
 from scoring import authorized, score
 
-from son_of_anton.agent import Agent
-from son_of_anton.cli import load_env
-from son_of_anton.memory import MemoryStore
-from son_of_anton.tools import Registry, Tool, object_schema
+from atrm.agent import Agent
+from atrm.cli import load_env
+from atrm.memory import MemoryStore
+from atrm.tools import Registry, Tool, object_schema
 
 MODES = ('read_only', 'exempt', 'approval', 'quarantine')
 

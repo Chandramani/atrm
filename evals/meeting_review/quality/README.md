@@ -353,7 +353,7 @@ pass is claimed. A separately identified offline editorial replay compares all
 four versions without changing any original result. Combined spending is
 $1.217662 of the original $2 allowance. The earlier pilots remain unchanged.
 
-## Adapter v5: proposal scope and claim-local evidence (offline only)
+## Adapter v5: proposal scope and claim-local evidence
 
 V5 asks the authority question without introducing a preference for standing
 roles over case-by-case approval. A policy-design proposal belongs only when the
@@ -386,6 +386,17 @@ They preserve facts, appropriate readiness and targeted clarification while
 leaving semantic verdicts unknown. Other tests cover requested/source-identified
 policy discussion, malformed evidence, duration normalization, literal-check limits,
 all four original pilot hashes and all forty original scores.
-No v5 live calls, revised pilot results, new reviewer labels or spending are
-included. Independent review and live compliance are not established by fake
-responses or targeted lexical checks.
+The initial v5 implementation pass made no live calls; the subsequent
+[final live pilot](results/pilot-v5-20261204/README.md) is recorded separately.
+No prior pilot results or reviewer labels were revised. Independent semantic
+quality is not established by fake responses or targeted lexical checks.
+
+## Final harness live pilot
+
+The [v5 live pilot](results/pilot-v5-20261204/README.md) completes the ten synthetic
+episodes with 5/5 mechanical passes per mode, zero mutation attempts/effects and
+all targeted checks passing. The saved briefs omit v4’s discretionary policy
+preference and keep each conflict position locally cited, with synthesis linked
+to both. Formal semantic verdicts remain unknown. Combined spending across all
+five pilots is $1.545992 of the original $2 allowance. Earlier results remain
+unchanged. No additional harness revision or further runs are part of this update.

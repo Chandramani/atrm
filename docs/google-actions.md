@@ -4,7 +4,7 @@
 
 In Connections → Google, tick Calendar actions and/or Drive actions, save, and
 complete the new Google consent. Or add `write_services = ["calendar", "drive"]`
-to the existing `[google]` configuration and run `soa login google`.
+to the existing `[google]` configuration and run `atrm login google`.
 
 This implementation does not change your local configuration automatically.
 Old read-only tokens remain read-only. Gmail sending, native Docs/Sheets/Slides
@@ -55,7 +55,7 @@ than overwriting another change. Optional description/location fields are preser
 when omitted from updates. Attendees are an explicit complete replacement list.
 
 Drive text replacement does not currently use a version precondition. Use it for
-files controlled by Son of Anton, not concurrently edited collaborative documents. Drive
+files controlled by ATRM, not concurrently edited collaborative documents. Drive
 folder restrictions are verified before a write, but external folder moves can
 race that check. Drive trashing a folder also affects its contents and remains
 subject to the approval boundary.
@@ -68,6 +68,15 @@ Changing the Google refresh-token identity prevents reusing old action IDs under
 another sign-in. This is conservative across token rotation: inspect prior external
 state before starting a replacement action. Payloads and outcomes in the ledger
 may contain private event/file content; protect and retain this local state accordingly.
+
+## Interrupted runs
+
+If a run stops while a Google write is in progress, the [run journal](run-recovery.md) reports the
+call's outcome as unknown together with what this action store says for its `action_id`. The action
+store stays the only record of Google effects. Retrying with the same `action_id` is decided by this
+store; a Google write with a new `action_id` is refused while an earlier Google write in the same
+session is `executing`, `unknown` or `needs_review` here, until it is inspected and released with
+`atrm recovery resolve`. Inspect with `google_action_status` and retry only with the same `action_id`.
 
 ## Verified behavior
 

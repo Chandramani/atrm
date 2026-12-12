@@ -45,27 +45,27 @@ export function Skills({ skills, using, use, call, onChange }: {
 
   return (
     <section>
-      <div className="soa-muted soa-lead">
+      <div className="atrm-muted atrm-lead">
         A skill is a set of steps he follows for one kind of task. Press Use, then ask in the chat. He follows it until you switch it off.
       </div>
       {skills.map((skill) => (
-        <div key={skill.name} className="soa-conn">
-          <div className="soa-conn-top">
+        <div key={skill.name} className="atrm-conn">
+          <div className="atrm-conn-top">
             <strong>{skill.name}</strong>
-            <span className="soa-chip">{skill.builtin ? "built in" : skill.replaces_builtin ? "your version" : "yours"}</span>
-            {using === skill.name ? <span className="soa-chip soa-chip-asks">in use</span> : null}
+            <span className="atrm-chip">{skill.builtin ? "built in" : skill.replaces_builtin ? "your version" : "yours"}</span>
+            {using === skill.name ? <span className="atrm-chip atrm-chip-asks">in use</span> : null}
           </div>
-          <div className="soa-muted">{skill.description}</div>
-          {skill.tools.length ? <div className="soa-muted">Limited to {skill.tools.length} tools</div> : null}
-          <div className="soa-conn-actions">
-            <button className="soa-link" onClick={() => use(using === skill.name ? null : skill.name)}>{using === skill.name ? "Stop using" : "Use"}</button>
-            <button className="soa-link" onClick={() => edit(skill)}>{skill.builtin ? "Customise" : "Edit"}</button>
-            {skill.builtin ? null : <button className="soa-link soa-link-bad" disabled={working} onClick={() => remove(skill)}>Delete</button>}
+          <div className="atrm-muted">{skill.description}</div>
+          {skill.tools.length ? <div className="atrm-muted">Limited to {skill.tools.length} tools</div> : null}
+          <div className="atrm-conn-actions">
+            <button className="atrm-link" onClick={() => use(using === skill.name ? null : skill.name)}>{using === skill.name ? "Stop using" : "Use"}</button>
+            <button className="atrm-link" onClick={() => edit(skill)}>{skill.builtin ? "Customise" : "Edit"}</button>
+            {skill.builtin ? null : <button className="atrm-link atrm-link-bad" disabled={working} onClick={() => remove(skill)}>Delete</button>}
           </div>
         </div>
       ))}
       {draft ? (
-        <div className="soa-form">
+        <div className="atrm-form">
           <label>
             Name
             <input value={draft.name} disabled={draft.existing} placeholder="for example meeting-prep" maxLength={40}
@@ -88,16 +88,16 @@ export function Skills({ skills, using, use, call, onChange }: {
                    onChange={(e) => setDraft({ ...draft, tools: e.target.value })} />
             <span>Leave empty to allow every tool. While the skill runs, nothing else can be called.</span>
           </label>
-          <div className="soa-buttons">
-            <button className="soa-button soa-primary" disabled={working || !draft.name || !draft.description.trim() || !draft.instructions.trim()}
+          <div className="atrm-buttons">
+            <button className="atrm-button atrm-primary" disabled={working || !draft.name || !draft.description.trim() || !draft.instructions.trim()}
                     onClick={() => void save()}>Save</button>
-            <button className="soa-button" onClick={() => { setDraft(null); setMessage(""); }}>Cancel</button>
+            <button className="atrm-button" onClick={() => { setDraft(null); setMessage(""); }}>Cancel</button>
           </div>
         </div>
       ) : (
-        <button className="soa-button soa-add" onClick={() => { setMessage(""); setDraft(EMPTY); }}>New skill</button>
+        <button className="atrm-button atrm-add" onClick={() => { setMessage(""); setDraft(EMPTY); }}>New skill</button>
       )}
-      {message ? <div className="soa-warning-line">{message}</div> : null}
+      {message ? <div className="atrm-warning-line">{message}</div> : null}
     </section>
   );
 }

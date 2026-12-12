@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock
 
 from conftest import call, response, text
 
-from son_of_anton.agent import SUB_SYSTEM, Agent, compact, split_recent
-from son_of_anton.context import Scratchpad, scratch_tools
-from son_of_anton.memory import MemoryStore, memory_tools
-from son_of_anton.tools import Registry, local_tools
+from atrm.agent import SUB_SYSTEM, Agent, compact, split_recent
+from atrm.context import Scratchpad, scratch_tools
+from atrm.memory import MemoryStore, memory_tools
+from atrm.tools import Registry, local_tools
 
 
 def scripted(answer):
@@ -165,7 +165,7 @@ async def test_compaction_keeps_recent_exchanges_and_notes_word_for_word():
         {"role": "user", "content": "Middle task"}, {"role": "assistant", "content": "Middle answer"},
         {"role": "user", "content": "Latest task"}, {"role": "assistant", "content": "Latest answer"}]
     client = scripted(lambda kwargs: response([text("Earlier the user listed files.")], tokens=(500, 40)))
-    from son_of_anton.agent import Usage
+    from atrm.agent import Usage
     usage = Usage()
     short = await compact(client, "m", history, notes={"plan": "ship on Friday"}, usage=usage)
     sent = client.messages.create.await_args.kwargs["messages"][0]["content"]

@@ -10,11 +10,11 @@ import httpx2
 import pytest
 from conftest import call, fake_client, response, text
 from test_auth import free_port
-from test_cli import anton, project  # noqa: F401 - project is a fixture
+from test_cli import atrm, project  # noqa: F401 - project is a fixture
 
-from son_of_anton import cli, google
-from son_of_anton.auth import LoginRequired, PrivateFile
-from son_of_anton.google import (
+from atrm import cli, google
+from atrm.auth import LoginRequired, PrivateFile
+from atrm.google import (
     SCOPES,
     TOOL_NAMES,
     GoogleClient,
@@ -26,7 +26,7 @@ from son_of_anton.google import (
     wanted_scopes,
     when,
 )
-from son_of_anton.tools import Registry
+from atrm.tools import Registry
 
 READ_ONLY = " ".join(SCOPES.values())
 
@@ -116,7 +116,7 @@ def signed_in(tmp_path, fake=None, clock=None, scope=READ_ONLY):
 
 
 def browser_approves(code="good-code", state=None):
-    """Stands in for the person approving in the browser: Google redirects back to Son of Anton."""
+    """Stands in for the person approving in the browser: Google redirects back to ATRM."""
     visited = []
 
     def open_url(url):
@@ -145,7 +145,7 @@ async def test_sign_in_asks_only_for_read_only_access_and_stores_the_tokens(tmp_
     assert asked["code_challenge_method"] == ["S256"] and asked["access_type"] == ["offline"]
     saved = client.saved()
     assert saved["refresh_token"] == "refresh-1" and saved["scope"] == READ_ONLY
-    assert (tmp_path / ".anton/tokens.json").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / ".atrm/tokens.json").stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("extra", ["https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/",
@@ -272,23 +272,23 @@ def test_settings_and_small_helpers(tmp_path):
 
 def test_the_agent_gets_google_tools_only_when_signed_in(project, monkeypatch, tmp_path, capsys):  # noqa: F811
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    (project / "anton.toml").write_text('model = "m"\nquarantine_outside_content = "off"\n[google]\nclient_id = "id"\n'
+    (project / "atrm.toml").write_text('model = "m"\nquarantine_outside_content = "off"\n[google]\nclient_id = "id"\n'
                                         'client_secret = "s"\nservices = ["gmail", "calendar"]\n')
     client, fake = client_for(tmp_path)
     monkeypatch.setattr(cli, "google_client", lambda config, base: client)
 
     scripted = fake_client(response([text("I cannot see your mail.")]))
-    assert anton(monkeypatch, "run", "Any mail from Priya?", scripted=scripted) == 0
+    assert atrm(monkeypatch, "run", "Any mail from Priya?", scripted=scripted) == 0
     sent = scripted.messages.create.await_args.kwargs
     assert "gmail_search" not in {t["name"] for t in sent["tools"]} and "configured but not signed in" in sent["system"]
-    assert "Google: not signed in. Run `anton login google` once." in capsys.readouterr().err
-    assert anton(monkeypatch, "doctor") == 1
-    assert "FAIL google     not signed in: run `anton login google`" in capsys.readouterr().out
+    assert "Google: not signed in. Run `atrm login google` once." in capsys.readouterr().err
+    assert atrm(monkeypatch, "doctor") == 1
+    assert "FAIL google     not signed in: run `atrm login google`" in capsys.readouterr().out
 
     client, fake = signed_in(tmp_path)
     monkeypatch.setattr(cli, "google_client", lambda config, base: client)
     scripted = fake_client(response([call("gmail_search", {"query": "renewal"})], "tool_use"), response([text("Thursday at 3pm.")]))
-    assert anton(monkeypatch, "run", "Any mail about the renewal?", "--new", scripted=scripted) == 0
+    assert atrm(monkeypatch, "run", "Any mail about the renewal?", "--new", scripted=scripted) == 0
     sent = scripted.messages.create.await_args_list[0].kwargs
     names = {t["name"] for t in sent["tools"]}
     assert {"gmail_search", "gmail_read", "gmail_thread", "calendar_events", "calendar_list"} <= names
@@ -302,19 +302,19 @@ def test_the_agent_gets_google_tools_only_when_signed_in(project, monkeypatch, t
 
     client, fake = signed_in(tmp_path)
     monkeypatch.setattr(cli, "google_client", lambda config, base: client)
-    assert anton(monkeypatch, "doctor") == 0
+    assert atrm(monkeypatch, "doctor") == 0
     assert "ok   google     signed in, read-only: gmail, calendar, drive" in capsys.readouterr().out
     client, fake = signed_in(tmp_path)
     monkeypatch.setattr(cli, "google_client", lambda config, base: client)
-    assert anton(monkeypatch, "logout", "google") == 0
+    assert atrm(monkeypatch, "logout", "google") == 0
     assert "Signed out of Google" in capsys.readouterr().out and client.saved() is None
 
 
 def test_bad_google_settings_are_explained(project, monkeypatch, capsys):  # noqa: F811
-    (project / "anton.toml").write_text('model = "m"\n[google]\nservices = ["gmail"]\n')
-    assert anton(monkeypatch, "login", "google") == 1
+    (project / "atrm.toml").write_text('model = "m"\n[google]\nservices = ["gmail"]\n')
+    assert atrm(monkeypatch, "login", "google") == 1
     assert "Google is not set up: [google] needs credentials_file, or client_id and client_secret." in capsys.readouterr().err
-    assert anton(monkeypatch, "run", "hi", scripted=fake_client(response([text("ok")]))) == 0
+    assert atrm(monkeypatch, "run", "hi", scripted=fake_client(response([text("ok")]))) == 0
     assert "Google: not available" in capsys.readouterr().err
 
 
@@ -326,10 +326,10 @@ async def test_google_is_set_up_signed_in_and_disconnected_from_the_web_interfac
     from test_cli import Client
     from test_server import TOKEN, http
 
-    from son_of_anton import cli
-    from son_of_anton.server import create_app
+    from atrm import cli
+    from atrm.server import create_app
 
-    path = tmp_path / "anton.toml"
+    path = tmp_path / "atrm.toml"
     path.write_text(f'model = "m"\ntoken_store = "file"\n\n# mine\n[google]\noauth_port = {free_port()}\ngmail_query = "label:inbox"\n')
     monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(fake_client(response([text("ok")]))))
     fake, real = FakeGoogle(), cli.google_client
@@ -366,8 +366,8 @@ async def test_google_is_set_up_signed_in_and_disconnected_from_the_web_interfac
         assert asked["client_id"] == ["123-abc.apps.googleusercontent.com"]
         assert set(asked["scope"][0].split()) == {SCOPES["gmail"], SCOPES["calendar"]}           # read-only, and only what was chosen
         assert (await client.get("/api/info")).json()["google_status"]["state"] == "connected"
-        assert (await client.post("/api/google/login", headers={"x-soa-token": "wrong"})).status_code == 403
+        assert (await client.post("/api/google/login", headers={"x-atrm-token": "wrong"})).status_code == 403
 
         assert (await client.delete("/api/google")).json()["state"] == "signed_out"
         assert ("POST", "oauth2.googleapis.com", "/revoke", {}) in fake.requests                 # access is revoked at Google too
-        assert "google:tokens" not in (tmp_path / ".anton/tokens.json").read_text()
+        assert "google:tokens" not in (tmp_path / ".atrm/tokens.json").read_text()

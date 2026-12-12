@@ -1,6 +1,6 @@
 import pytest
 
-from son_of_anton.skills import load_skills
+from atrm.skills import load_skills
 
 
 def add(folder, name, body="Read notes first.", description="Prepare a brief"):
@@ -10,7 +10,7 @@ def add(folder, name, body="Read notes first.", description="Prepare a brief"):
 
 def test_built_in_skills_load_without_a_user_folder(tmp_path):
     for skills in (load_skills(), load_skills(tmp_path / "absent")):
-        assert set(skills) == {"daily-brief", "weekly-review", "research-folder"}
+        assert set(skills) == {"daily-brief", "weekly-review", "research-folder", "job-search"}
         assert all(s["builtin"] and s["instructions"].strip() for s in skills.values())
 
 
@@ -35,17 +35,17 @@ async def test_skills_are_listed_added_changed_and_removed_from_the_web_interfac
     from test_cli import Client
     from test_server import TOKEN, http, run
 
-    from son_of_anton import cli
-    from son_of_anton.server import create_app
+    from atrm import cli
+    from atrm.server import create_app
 
-    path = tmp_path / "anton.toml"
+    path = tmp_path / "atrm.toml"
     path.write_text('model = "m"\n')
     model = fake_client(repeat=response([text("ok")]))
     monkeypatch.setattr(cli.anthropic, "AsyncAnthropic", Client(model))
     config, base = cli.load_config(path)
     async with http(create_app(config, base, token=TOKEN, config_path=path)) as client:
         listed = (await client.get("/api/skills")).json()["skills"]
-        assert [s["name"] for s in listed] == ["daily-brief", "research-folder", "weekly-review"] and all(s["builtin"] for s in listed)
+        assert [s["name"] for s in listed] == ["daily-brief", "job-search", "research-folder", "weekly-review"] and all(s["builtin"] for s in listed)
         assert "write_file" in listed[0]["tools"] and listed[0]["instructions"].startswith("1. ")
 
         prep = {"name": "meeting-prep", "description": "Prepare  for a meeting\nfrom past notes.",
@@ -72,4 +72,4 @@ async def test_skills_are_listed_added_changed_and_removed_from_the_web_interfac
         assert restored["builtin"] and restored["instructions"].startswith("1. ")
         assert (await client.delete("/api/skills/daily-brief")).status_code == 400                # a built-in skill stays
         assert (await client.delete("/api/skills/meeting-prep")).status_code == 200 and not (tmp_path / "skills/meeting-prep").exists()
-        assert (await client.post("/api/skills", json=prep, headers={"x-soa-token": "wrong"})).status_code == 403
+        assert (await client.post("/api/skills", json=prep, headers={"x-atrm-token": "wrong"})).status_code == 403

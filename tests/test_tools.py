@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from son_of_anton.tools import Registry, encode_result, local_tools
+from atrm.tools import Registry, encode_result, local_tools
 
 
 @pytest.fixture
@@ -90,3 +90,12 @@ def test_results_are_sent_as_text_and_capped():
     assert encode_result("plain") == "plain"
     assert encode_result({"a": 1}) == '{"a": 1}'
     assert encode_result("x" * 400_001).endswith(" [truncated]")
+
+
+async def test_rejected_paths_keep_their_observed_error_text(tools):
+    registry, _ = tools
+    for name in ("read_file", "write_file", "edit_file"):
+        arguments = {"path": "../x", "content": "x", "old_text": "a", "new_text": "b"}
+        arguments = {k: v for k, v in arguments.items() if k in registry.tools[name].schema["properties"]}
+        assert await registry.execute(name, arguments) == {"error": "ValueError: Path escapes workspace"}
+    assert await registry.execute("read_file", {"path": ".secret"}) == {"error": "ValueError: Hidden paths are not accessible"}

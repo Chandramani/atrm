@@ -36,7 +36,7 @@ def inventory():
 
 def manifest(model, budget, rates):
     root = Path(__file__).resolve().parents[3]
-    files = list((root / "src/son_of_anton").glob("*.py")) + list(
+    files = list((root / "src/atrm").glob("*.py")) + list(
         (root / "evals/meeting_review/quality").glob("*")
     )
     files += [
@@ -226,7 +226,7 @@ async def main(args):
         ) from None
     verify_runtime_sources()
     args.output.mkdir(parents=True, exist_ok=False)
-    from son_of_anton.cli import load_env
+    from atrm.cli import load_env
 
     for path in args.env_file:
         load_env(path)

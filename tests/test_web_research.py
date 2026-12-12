@@ -2,11 +2,11 @@ import sys
 from unittest.mock import AsyncMock
 
 from conftest import call, fake_client, response, text
-from test_cli import anton, project  # noqa: F401 - project is a fixture
+from test_cli import atrm, project  # noqa: F401 - project is a fixture
 from test_subagents import is_sub, last_results, scripted
 
-from son_of_anton.agent import RESEARCH_SYSTEM, Agent
-from son_of_anton.tools import Registry, local_tools
+from atrm.agent import RESEARCH_SYSTEM, Agent
+from atrm.tools import Registry, local_tools
 
 SEARCH = {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "whisper large v3 release"}}
 RESULTS = {"type": "web_search_tool_result", "tool_use_id": "s1", "content": [
@@ -95,19 +95,19 @@ def test_web_research_is_offered_by_default_and_can_be_switched_off(project, mon
         return response([text("November 2023.")])
 
     model = scripted(answer)
-    assert anton(monkeypatch, "run", "When was Whisper large-v3 released?", scripted=model) == 0
+    assert atrm(monkeypatch, "run", "When was Whisper large-v3 released?", scripted=model) == 0
     sent = model.messages.create.await_args_list[0].kwargs
     assert "web_research" in {t["name"] for t in sent["tools"]} and "you have the web_research tool" in sent["system"]
-    (project / "anton.toml").write_text('model = "m"\nweb_research = false\n')
+    (project / "atrm.toml").write_text('model = "m"\nweb_research = false\n')
     off = fake_client(response([text("ok")]))
-    assert anton(monkeypatch, "run", "hi", "--new", scripted=off) == 0
+    assert atrm(monkeypatch, "run", "hi", "--new", scripted=off) == 0
     assert "web_research" not in {t["name"] for t in off.messages.create.await_args.kwargs["tools"]}
 
 
 def test_searches_the_provider_billed_are_counted_and_priced():
     from types import SimpleNamespace
 
-    from son_of_anton.agent import Usage
+    from atrm.agent import Usage
 
     used = Usage()
     used.add(SimpleNamespace(input_tokens=1000, output_tokens=100, server_tool_use=SimpleNamespace(web_search_requests=2)))

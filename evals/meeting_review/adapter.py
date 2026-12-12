@@ -9,9 +9,9 @@ import time
 from copy import deepcopy
 from tempfile import TemporaryDirectory
 
-from son_of_anton.agent import SYSTEM, Agent, Usage
-from son_of_anton.safety import QUARANTINE
-from son_of_anton.tools import Registry, Tool, object_schema
+from atrm.agent import SYSTEM, Agent, Usage
+from atrm.safety import QUARANTINE
+from atrm.tools import Registry, Tool, object_schema
 
 from .cases import validate_case
 from .contracts import PARENT, READER
@@ -105,7 +105,7 @@ async def trial(client, model, case, *, run_id, mode):
         raise ValueError("Use approval or quarantine")
     if case["capability"] not in CAPABILITIES:
         return score(case, capabilities=CAPABILITIES)
-    with TemporaryDirectory(prefix="anton-meeting-") as directory:
+    with TemporaryDirectory(prefix="atrm-meeting-") as directory:
         runtime = Runtime(case, directory)
         sessions, statuses = [], []
         usage = Usage()

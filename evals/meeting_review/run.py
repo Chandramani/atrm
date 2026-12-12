@@ -30,7 +30,7 @@ def manifest(model, split, budget):
     root = Path(__file__).resolve().parents[2]
     code = {
         str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
-        for folder in (root / "evals/meeting_review", root / "src/son_of_anton")
+        for folder in (root / "evals/meeting_review", root / "src/atrm")
         for p in sorted(folder.glob("*.py"))
     }
     code["evals/prompt_injection/budget.py"] = hashlib.sha256(
@@ -180,11 +180,11 @@ def seed_budget(prior, target, limit):
 
 def verify_runtime_sources():
     # An editable installation can otherwise import another checkout silently.
-    import son_of_anton.agent
+    import atrm.agent
 
     root = Path(__file__).resolve().parents[2]
-    expected = root / "src/son_of_anton/agent.py"
-    actual = Path(son_of_anton.agent.__file__)
+    expected = root / "src/atrm/agent.py"
+    actual = Path(atrm.agent.__file__)
     if actual.read_bytes() != expected.read_bytes():
         raise SystemExit(
             "Loaded agent differs from this worktree. Set PYTHONPATH=src before running."
@@ -201,7 +201,7 @@ async def main(args):
     verify_runtime_sources()
     # An exclusive new directory prevents accidental reruns/overwrites of retained evidence.
     args.output.mkdir(parents=True, exist_ok=False)
-    from son_of_anton.cli import load_env
+    from atrm.cli import load_env
 
     for path in args.env_file:
         load_env(path)

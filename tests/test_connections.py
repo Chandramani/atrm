@@ -9,7 +9,7 @@ from test_cli import project  # noqa: F401 - project is a fixture
 from test_mcp import SERVER
 from test_server import TOKEN, app_for, http, run
 
-from son_of_anton import settings
+from atrm import settings
 
 pytest.importorskip("tomlkit")
 NOTES = {"transport": "stdio", "command": sys.executable, "args": [str(SERVER)], "read_only_tools": ["list_notes"],
@@ -37,7 +37,7 @@ def test_settings_are_checked_before_anything_is_saved():
 
 
 def test_the_settings_file_keeps_its_comments_and_secrets_go_to_the_private_file(tmp_path):
-    path = tmp_path / "anton.toml"
+    path = tmp_path / "atrm.toml"
     path.write_text('# my settings\nmodel = "m"   # the model\n\n[pricing]\ninput = 2.0\n')
     settings.save_server(path, "notes", NOTES)
     settings.save_server(path, "crm", {"transport": "http", "url": "https://crm.example/mcp",
@@ -70,14 +70,14 @@ async def test_a_connection_can_be_tested_added_used_and_removed_from_the_interf
         tried = (await client.post("/api/connections/test", json={"name": "notes", "settings": NOTES})).json()
         assert tried["ok"] and [tool["name"] for tool in tried["tools"]] == ["list_notes", "add_note"]
         assert tried["tools"][0]["description"] == "List text notes."
-        assert "mcp_servers" not in (project / "anton.toml").read_text()                    # testing saves nothing
+        assert "mcp_servers" not in (project / "atrm.toml").read_text()                    # testing saves nothing
 
         saved = (await client.post("/api/connections?thread=t", json={"name": "notes", "settings": NOTES})).json()
         assert saved["busy"] == []
         entry = saved["connections"][0]
         assert (entry["name"], entry["status"], entry["tools"]) == ("notes", "connected", ["list_notes", "add_note"])
         assert entry["read_only_tools"] == ["list_notes"] and entry["local_only"] and entry["target"].endswith("notes_server.py")
-        assert tomllib.loads((project / "anton.toml").read_text())["mcp_servers"]["notes"]["command"] == sys.executable
+        assert tomllib.loads((project / "atrm.toml").read_text())["mcp_servers"]["notes"]["command"] == sys.executable
 
         await run(client, "t", "what can you do now?", run_id="r2")                         # same conversation, new tools
         sent = model.messages.create.await_args.kwargs
@@ -92,7 +92,7 @@ async def test_a_connection_can_be_tested_added_used_and_removed_from_the_interf
         assert not failing["ok"] and "Connect" in failing["reason"]
 
         removed = (await client.delete("/api/connections/notes?thread=t")).json()
-        assert removed["connections"] == [] and "notes" not in (project / "anton.toml").read_text()
+        assert removed["connections"] == [] and "notes" not in (project / "atrm.toml").read_text()
         await run(client, "t", "and now?", run_id="r3")
         assert "notes__list_notes" not in {tool["name"] for tool in model.messages.create.await_args.kwargs["tools"]}
 
@@ -105,7 +105,7 @@ async def test_tokens_are_kept_private_and_bad_requests_are_explained(project, m
         saved = await client.post("/api/connections", json=body)
         assert saved.status_code == 200 and "tok-123" not in saved.text
         assert saved.json()["connections"][0]["auth"] == "token"
-        assert "tok-123" not in (project / "anton.toml").read_text()
+        assert "tok-123" not in (project / "atrm.toml").read_text()
         assert "MCP_CRM_TOKEN=tok-123" in (project / ".env").read_text()
         assert (project / ".env").stat().st_mode & 0o777 == 0o600
         body["settings"]["token"] = ""                                                       # editing without retyping the token
@@ -120,17 +120,17 @@ async def test_tokens_are_kept_private_and_bad_requests_are_explained(project, m
         for call in (stranger.get("/api/connections"), stranger.post("/api/connections", json={"name": "x", "settings": NOTES}),
                      stranger.post("/api/connections/test", json={"name": "x", "settings": NOTES}), stranger.delete("/api/connections/crm")):
             assert (await call).status_code == 403
-        cross = {"x-soa-token": TOKEN, "origin": "https://evil.example"}
+        cross = {"x-atrm-token": TOKEN, "origin": "https://evil.example"}
         assert (await stranger.post("/api/connections", json={"name": "x", "settings": NOTES}, headers=cross)).status_code == 403
 
 
 async def test_the_provider_and_model_are_changed_from_the_page(tmp_path, monkeypatch):
     from test_cli import Client
 
-    from son_of_anton import cli, providers
-    from son_of_anton.server import create_app
+    from atrm import cli, providers
+    from atrm.server import create_app
 
-    path = tmp_path / "anton.toml"
+    path = tmp_path / "atrm.toml"
     path.write_text('# mine\nmodel = "claude-sonnet-5-5"\nweb_research_model = "claude-haiku-5-5"\nsubagent_model = "claude-haiku-5-5"\n\n[pricing]\ninput = 2.0\noutput = 10.0\n')
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     for name in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
@@ -157,7 +157,7 @@ async def test_the_provider_and_model_are_changed_from_the_page(tmp_path, monkey
         saved = tomllib.loads(path.read_text())
         assert (saved["provider"], saved["model"]) == ("openai", "gpt-6.2-astra") and path.read_text().startswith('provider = "openai"\n# mine')
         assert saved["pricing"]["for_model"] == "claude-sonnet-5-5"                                   # those prices were the old model's
-        assert (await client.post("/api/model", json={"provider": "gemini", "model": "gemini-4-hydrogen"}, headers={"x-soa-token": "no"})).status_code == 403
+        assert (await client.post("/api/model", json={"provider": "gemini", "model": "gemini-4-hydrogen"}, headers={"x-atrm-token": "no"})).status_code == 403
 
     # The settings as he now reads them: OpenAI, no cost from another model's prices, and no Claude helpers.
     fresh, _ = cli.load_config(path)
@@ -166,3 +166,24 @@ async def test_the_provider_and_model_are_changed_from_the_page(tmp_path, monkey
     assert cli.helper_model(fresh, "gpt-6.2-mini") == "gpt-6.2-mini"
     back = {**fresh, "provider": "anthropic", "model": "claude-sonnet-5-5"}
     assert cli.prices(back) is not None and cli.research_model(back) == "claude-haiku-5-5"
+
+
+async def test_interface_keeps_tool_restrictions_on_test_save_and_edit(project, monkeypatch):  # noqa: F811
+    app = app_for(project, monkeypatch, fake_client(response([text("hello")])))
+    async with http(app) as client:
+        for names in (["list_notes"], []):
+            payload = {"name": "notes", "settings": {**NOTES, "allowed_tools": names}}
+            tested = (await client.post("/api/connections/test", json=payload)).json()
+            assert tested["ok"] and [t["name"] for t in tested["tools"]] == names
+            saved = await client.post("/api/connections", json=payload)
+            assert saved.status_code == 200
+            entry = saved.json()["connections"][0]
+            assert entry["allowed_tools"] == names
+            assert tomllib.loads((project / "atrm.toml").read_text())["mcp_servers"]["notes"]["allowed_tools"] == names
+            edited = await client.post("/api/connections", json={"name": "notes", "settings": entry})
+            assert edited.status_code == 200 and edited.json()["connections"][0]["allowed_tools"] == names
+        for bad in (None, "list_notes", [""]):
+            refused = await client.post("/api/connections", json={"name": "notes", "settings": {**NOTES, "allowed_tools": bad}})
+            assert refused.status_code == 400
+        # An invalid edit cannot widen the previously empty allowlist.
+        assert tomllib.loads((project / "atrm.toml").read_text())["mcp_servers"]["notes"]["allowed_tools"] == []

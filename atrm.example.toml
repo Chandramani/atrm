@@ -1,0 +1,150 @@
+# ATRM settings. Paths are relative to this file.
+provider = "anthropic"             # or "openai" or "gemini", with that provider's key in .env and one of its models below
+model = "claude-sonnet-5-5"        # any model your account with that provider can use
+workspace = "workspace"            # the only folder the built-in file tools can touch
+skills_dir = "skills"              # your own skills; four are built in
+max_steps = 20                     # model turns per task, 1 to 100
+max_tokens = 16000                 # longest single reply
+
+# Actions that run without asking. Everything else that changes something asks first, and is
+# refused when there is no terminal to ask in (cron, pipes). Reading never asks.
+require_local_revisions = false   # require observed revisions for existing-file local edits
+auto_approve_tools = []            # for example ["write_file", "append_file"]
+
+# Mail, shared documents and other outside content can carry text written to steer an AI.
+# Once a session has read any, the tools allowlisted above ask again, and are refused when
+# nobody is there to ask. Tools listed here keep running unasked even then: list only what
+# you would let a stranger's email trigger.
+allow_after_untrusted = []
+max_actions_after_untrusted = 5    # at most this many changing actions per task once outside content is read; 0 for no limit
+untrusted_paths = []               # workspace folders that hold outside content, for example ["downloads", "inbox"]
+
+# Quarantine: a model with no tools reads outside content and passes on only a summary and the
+# facts, so the agent that can act never sees the original. "auto" does this for what other
+# people wrote (mail bodies, MCP results, files in untrusted_paths) and, when nobody is there
+# to approve actions, for everything from outside. "all" always does it; "off" never.
+quarantine_outside_content = "auto"
+egress_max_chars = 300             # after outside content, a tool that can send asks before sending more than this
+
+# Summarise the history when a session's context passes this many tokens. The latest
+# exchanges are kept word for word, and so are notes saved with save_note.
+compact_at_tokens = 150000
+
+# Long-term memory: facts and procedures saved with `remember`, shown to the agent in every
+# session, plus a one-line record of each run that `recall` can search.
+memory = true
+memory_budget_tokens = 1500        # the most memory text placed in the prompt
+record_episodes = true
+
+# A tool result longer than this is saved to the scratchpad; the agent sees the start of it
+# and reads the rest in parts.
+offload_chars = 8000
+
+# With more tools than this (MCP servers can add hundreds), only the best matches for the
+# task are offered. The built-in tools are always offered.
+max_tools = 40
+
+# In the web interface, let him draw a result (a brief, a comparison, a table) as an interface
+# instead of writing it out. He reads the drawing language (about 10,000 tokens) only in a
+# conversation where he decides to draw.
+present_results = true
+
+# Web research: a question answered from public web pages by a separate model call that has web
+# search and none of your data. Each search is charged by Anthropic on top of the tokens used.
+web_research = true
+web_research_model = "claude-haiku-5-5"   # the small model reads the pages; empty means the main model (with another provider, name one of its models or leave empty)
+web_research_max_searches = 3      # per question
+
+# Sub-agents: research handed to a worker with its own context and read-only tools.
+subagents = true
+subagent_model = ""                # empty means the same model; a smaller one is cheaper
+subagent_max_steps = 10
+max_subagents = 8                  # per task
+subagent_max_attempts = 2          # each sub-agent job is recorded; an interrupted one can be retried with `atrm recovery retry-child` up to this many attempts in all
+
+# Prices per million tokens, used only to print what a run cost. These are Claude Sonnet 5.5's;
+# change them with the model, or delete the block to hide the cost. The small_ prices are for
+# helpers that run on a different model (web research, and sub-agents and the quarantine reader
+# when subagent_model is set); these are Claude Haiku 5.5's. web_search is the charge per search.
+[pricing]
+input = 2.0
+output = 10.0
+cache_read = 0.10
+small_input = 0.10
+small_output = 0.50
+web_search = 0.01
+
+# Request budget (off unless enabled): a local, conservative spending guard shared by every model
+# request of one task (the agent, summaries, the quarantine reader, web research and sub-agents).
+# It is not a billing limit enforced by the provider. Each request reserves its share before it is
+# sent and is settled from the usage the provider reports; unknown usage stops the budget. Rates
+# are yours to enter for each model used, in dollars per million tokens (web_search per search),
+# and nothing is assumed for a model or a rate you leave out: such requests are refused.
+# [budget]
+# enabled = true
+# max_requests = 60
+# max_input_tokens = 3000000
+# max_output_tokens = 200000
+# max_spend = 2.0
+# deadline_seconds = 1800
+# [budget.models."your-model"]
+# reserve_input_tokens = 160000    # the most input one request is assumed to send; more is an overrun
+# input = 0.0
+# output = 0.0
+# cache_read = 0.0
+# cache_write = 0.0
+# web_search = 0.0
+
+# Google: read access to Gmail, Calendar and Drive; Calendar/Drive writes are opt-in. Create an OAuth client of type
+# "Desktop app" in Google Cloud, download its JSON next to this file, then run
+# `atrm login google`. The default is read-only; enable writes separately and sign in again.
+# [google]
+# require_action_grants = true   # opt-in exact, versioned approval before each new Google action
+# credentials_file = "google_client.json"   # or: client_id = "${GOOGLE_CLIENT_ID}" and client_secret = "${GOOGLE_CLIENT_SECRET}"
+# services = ["gmail", "calendar", "drive"]
+# write_services = []              # opt in with ["calendar", "drive"], then sign in again
+# gmail_query = "label:inbox -category:promotions"   # optional: the only mail it may read
+# drive_folders = ["<folder id>"]                    # optional: the only Drive folders it may read
+
+# MCP servers add sources and actions. Local servers are programs that run with your
+# permissions: review one before enabling it.
+# [mcp_servers.notes]
+# transport = "stdio"
+# command = "python"
+# args = ["examples/notes_server.py"]
+# allowed_tools = ["list_notes"]     # expose only these exact remote names; [] exposes none
+# read_only_tools = ["list_notes"]   # tools that only read: never ask
+# auto_approve_tools = []            # tools that act: run unasked until outside content is read
+# trusted = true                     # this server's results are your own data, not outside content
+# local_only = true                  # this server cannot send anything off this machine
+# allowed_hosts = ["api.example.com"]  # the only sites its tools may be pointed at without asking
+# private = false                    # its results are public information, not your data
+
+# A server from npm, here the reference filesystem server pointed at one more folder.
+# Secrets a server needs go in `env`, as ${NAME} references to variables in .env or your shell.
+# [mcp_servers.documents]
+# transport = "stdio"
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "/absolute/path/to/Documents"]
+# env = {}
+# auto_approve_tools = []
+
+# A remote server with a fixed token.
+# [mcp_servers.remote]
+# transport = "http"
+# url = "https://your-server.example/mcp"
+# headers = { Authorization = "Bearer ${MCP_ACCESS_TOKEN}" }
+# auto_approve_tools = []
+
+# A remote server you sign in to. Run `atrm login hosted` once; the tokens go in your
+# system keychain and renew by themselves.
+# [mcp_servers.hosted]
+# transport = "http"
+# url = "https://mcp.example.com/mcp"
+# auth = "oauth"
+# scope = "read write"             # optional: ask for these scopes
+# oauth_port = 8976                # optional: local port that receives the sign-in redirect
+# auto_approve_tools = []
+# Optional local job-search tools. This does not connect any live job source.
+# [job_search]
+# enabled = true

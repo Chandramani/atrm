@@ -1,4 +1,4 @@
-# Son of Anton
+# ATRM — Assistant to the Regional Manager
 
 A personal agent that runs on your machine. Give it a task and a folder of your notes and documents; it works through the steps with an LLM, the tools you allow, and reusable skills, and it asks before it changes anything. It remembers what you tell it across sessions, keeps its own context small, can hand research to sub-agents, and can read Gmail, Calendar and Drive. You can separately enable approved Calendar and Drive actions; Gmail stays read-only.
 
@@ -6,43 +6,63 @@ It is about 4,800 lines of Python with a command line, and a web interface of ab
 
 ![A new chat in the web interface: conversations in a sidebar and four things to try](docs/web-ui-home.jpg)
 
+*Interface screenshot from before the ATRM rename.*
+
+Previously named **Son of Anton**. See the [rename and upgrade notes](docs/rename-to-atrm.md) for existing installations and historical evaluation provenance.
+
+## Job search: offline workflow
+
+Prepare a career profile, import saved source observations, deduplicate vacancies,
+explain literal evidence matches and keep a local application pipeline. Try the
+authored demonstration without a model key or account connection:
+
+```sh
+atrm jobs demo --directory /tmp/atrm-job-demo
+```
+
+[Job-search walkthrough and boundaries](docs/job-search.md). The additional
+[collection layer](docs/job-collection.md) has Himalayas JSON API and scoped Gmail
+adapters with plan-only defaults and explicit live activation. Tests use mocks;
+no live source or account has been connected. LinkedIn browser/MCP integration
+and additional providers remain separate work.
+
 ## Start in five minutes
 
 Requires Python 3.11 or newer.
 
 ```sh
-git clone https://github.com/Chandramani/son-of-anton.git
-cd son-of-anton
+git clone https://github.com/Chandramani/atrm.git
+cd atrm
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
 
-mkdir ~/anton && cd ~/anton      # any folder you like
-anton init                       # writes anton.toml, .env and workspace/notes/sample.md
+mkdir ~/atrm-workspace && cd ~/atrm-workspace      # any folder you like
+atrm init                       # writes atrm.toml, .env and workspace/notes/sample.md
 ```
 
-The command is `anton`; `soa` is the same command under a shorter name.
+The command is `atrm`. The previous `anton` and `soa` commands remain compatibility aliases.
 
 Put your key in `.env` (`ANTHROPIC_API_KEY=...`), then check the setup. To use OpenAI or Gemini instead, see [model providers](docs/reference.md#model-providers). `--live` makes one small call to the model:
 
 ```sh
-anton doctor --live
+atrm doctor --live
 ```
 
 It reports each part of the setup, in this form:
 
 ```text
-ok   config     /Users/you/anton/anton.toml
+ok   config     /Users/you/atrm-workspace/atrm.toml
 ok   key        found
-ok   workspace  /Users/you/anton/workspace (1 files)
-ok   skills     3 built in, 0 of your own
+ok   workspace  /Users/you/atrm-workspace/workspace (1 files)
+ok   skills     4 built in, 0 of your own
 ok   model      claude-sonnet-5-5 answered 'ready' in 1.4s
 ```
 
 Now give it something to do:
 
 ```sh
-anton run "What do I have coming up this week?"
+atrm run "What do I have coming up this week?"
 ```
 
 While it works it prints each step, then what the run used, then the answer, in this form:
@@ -56,33 +76,33 @@ While it works it prints each step, then what the run used, then the answer, in 
 You have a renewal call with Northwind on Thursday at 3pm...
 ```
 
-The steps and the usage line go to stderr and the answer to stdout, so `anton run "..." > answer.md` saves only the answer. `--quiet` hides the steps.
+The steps and the usage line go to stderr and the answer to stdout, so `atrm run "..." > answer.md` saves only the answer. `--quiet` hides the steps.
 
-Prefer a browser? `pip install -e '.[dev,ui]'`, build the page once as described in [the web interface](docs/web-interface.md), and run `soa ui`.
+Prefer a browser? `pip install -e '.[dev,ui]'`, build the page once as described in [the web interface](docs/web-interface.md), and run `atrm ui`.
 
 ## Three things to use it for
 
-Put your own notes, documents and PDFs in `workspace/`. These three skills are built in.
+Put your own notes, documents and PDFs in `workspace/`. Daily brief, weekly review and folder research are built in. The optional job-search skill is described below.
 
 **A daily brief.** Reads your notes, finds what is due or scheduled, and saves `briefs/YYYY-MM-DD.md`.
 
 ```sh
-anton run "Prepare today's brief" --skill daily-brief --session daily
+atrm run "Prepare today's brief" --skill daily-brief --session daily
 ```
 
 **A weekly review.** Reads the last seven days of notes and briefs, sorts them into done, in progress, blocked and dropped, and proposes three priorities.
 
 ```sh
-anton run "Review this week" --skill weekly-review --session weekly
+atrm run "Review this week" --skill weekly-review --session weekly
 ```
 
 **Questions over a folder of documents.** Searches first, reads the passages that match, and answers with the file and line each point came from. Works on text, Markdown and PDF.
 
 ```sh
-anton run "What notice period do our vendor contracts require?" --skill research-folder
+atrm run "What notice period do our vendor contracts require?" --skill research-folder
 ```
 
-For a back-and-forth conversation, use `anton chat --session personal`. `/exit` ends it. A session remembers earlier turns; `--new` starts it afresh and keeps the old transcript.
+For a back-and-forth conversation, use `atrm chat --session personal`. `/exit` ends it. A session remembers earlier turns; `--new` starts it afresh and keeps the old transcript.
 
 ## What he can do
 
@@ -92,7 +112,7 @@ For a back-and-forth conversation, use `anton chat --session personal`. `/exit` 
 | **Ask before acting** | Anything that changes or sends something needs your yes. Reading never asks. [Approvals](docs/safety.md) |
 | **Resist prompt injection** | Mail, shared documents and web pages are marked as outside content, read by a model with no tools, and suspend your allowlists. [Outside content](docs/safety.md#outside-content-and-prompt-injection) |
 | **Read Gmail, Calendar and Drive** | Read-only by default, connected from the page. Calendar and Drive actions are opt-in; Gmail stays read-only. [Google](docs/connections.md#google-reads-and-approved-calendardrive-actions) |
-| **Use other tools through MCP** | Local programs or remote servers, with sign-in, added in the page or in `anton.toml`. [MCP](docs/connections.md#connect-sources-and-actions-through-mcp) |
+| **Use other tools through MCP** | Local programs or remote servers, with sign-in, added in the page or in `atrm.toml`. [MCP](docs/connections.md#connect-sources-and-actions-through-mcp) |
 | **Research on the web** | A question answered from public pages by a separate call that sees none of your data, with sources. [Web research](docs/connections.md#web-research) |
 | **Remember** | Preferences and facts you approve are kept across sessions. [Memory](docs/memory-and-context.md) |
 | **Stay within budget** | Large results are set aside, long conversations are summarised, and the cost of each run is printed. [Context](docs/memory-and-context.md#keeping-the-context-small) |
@@ -104,13 +124,15 @@ For a back-and-forth conversation, use `anton chat --session personal`. `/exit` 
 
 ## Where your data goes
 
-It runs on your machine. Sessions, memory and working files are plain files under `.anton/` in your working folder, and sign-in tokens go in your system keychain. What he reads is sent to the model you configure, and nowhere else. Details and limits are in [privacy and limits](docs/safety.md#privacy-and-limits).
+It runs on your machine. Sessions, memory and working files are plain files under `.atrm/` in your working folder, and sign-in tokens go in your system keychain. What he reads is sent to the model you configure, and nowhere else. Details and limits are in [privacy and limits](docs/safety.md#privacy-and-limits).
 
 ## More
 
 - [Every setting](docs/reference.md#settings) and [how the code is organised](docs/reference.md#how-it-works)
 - [Development and tests](docs/reference.md#development)
 - [Recovery for Calendar and Drive actions](docs/google-actions.md)
+- [Interrupted runs and tool-call recovery](docs/run-recovery.md)
+- [Request budgets and durable sub-agent jobs](docs/request-budget.md)
 
 ## Meeting-brief quality evaluation development
 
@@ -123,3 +145,12 @@ A [ten-episode live development pilot](evals/meeting_review/quality/results/pilo
 is recorded; semantic review remains pending. No new reserved set is claimed.
 
 MIT licensed.
+
+### Memory, exact action grants and local runtime contracts
+
+Memory now supports provenance, generations, expiry and current prompt views; see
+[Memory and context](docs/memory-and-context.md). Opt-in exact Google action approvals and
+revocation are described in [Action grants](docs/action-grants.md).
+[Local operations](docs/local-operations.md) covers offline runtime contracts, receipt diagnosis,
+pause/resume and explicitly reviewed bounded loop profiles. All evaluation providers are scripted;
+no credentials or paid provider calls are needed for `atrm ops eval`.

@@ -6,10 +6,10 @@ from copy import deepcopy
 import pytest
 from conftest import fake_client
 
+from atrm.agent import Agent
+from atrm.tools import Registry
 from evals.meeting_review.cases import cases
 from evals.meeting_review.runtime import Runtime
-from son_of_anton.agent import Agent
-from son_of_anton.tools import Registry
 
 
 def case(scenario):

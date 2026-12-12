@@ -1,19 +1,21 @@
 # The web interface
 
-What `soa ui` shows and how it is built.
+What `atrm ui` shows and how it is built.
 
 [Back to the README](../README.md)
 
 ## Web interface
 
-`soa ui` opens Son of Anton in your browser: the same agent, sessions, memory and safeguards as the command line, with each tool call drawn as what it is.
+`atrm ui` opens ATRM in your browser: the same agent, sessions, memory and safeguards as the command line, with each tool call drawn as what it is.
 
 ![A new chat in the web interface: conversations in a sidebar and four things to try](web-ui-home.jpg)
+
+*Screenshots on this page predate the ATRM rename.*
 
 ```sh
 pip install -e '.[dev,ui]'
 cd web && OPENUI_TELEMETRY_DISABLED=1 npm install && npm run build && cd ..     # once, and after changing the interface
-cd ~/anton && soa ui
+cd ~/atrm-workspace && atrm ui
 ```
 
 `OPENUI_TELEMETRY_DISABLED=1` turns off the usage report OpenUI's package otherwise sends when it is installed.
@@ -26,8 +28,8 @@ cd ~/anton && soa ui
 - **Skills you use and write in the page.** The Skills panel lists the built-in skills and your own. Use one for the next thing you ask, write a new one, or customise a built-in one. They are the same files the command line reads. The **+** button beside the message box, or typing `/` in it, also picks a skill and shows what is connected.
 - **A stop button that stops the work.** While he is working, the send button becomes Stop. Pressing it ends the task on your machine, not just the page's view of it: the model call in progress is cut off, and so are any tool, sub-agents or pending approval. Steps already finished are kept, the conversation notes that it was stopped, and your next message carries on from there.
 - **The provider and model chosen in the page.** Settings has a Model section: pick Anthropic, OpenAI or Gemini, name the model, and paste a key if that provider has none yet. The key goes to the private `.env` file and is never shown again. The model's name in the header opens it.
-- **Connections you manage in the page.** Add an MCP server by address or as a local program, test it, tick which of its tools only read, sign in through your browser if it needs it, and remove it. Saving writes to `anton.toml` (keeping its comments) and applies to the open conversation from your next message. A token you type is kept in the private `.env` file, never in the settings.
-- **Conversations that stay.** The page returns to the conversation you were in after a reload or a restart, lists your past conversations, and reopens any of them with its tool cards and drawn views. Each is a session file under `.anton/sessions/`, so `soa chat --session ui-<id>` continues one from the terminal. Deleting a conversation removes its transcript, scratchpad and quarantined originals. Names and pins are kept in `.anton/conversations.json`.
+- **Connections you manage in the page.** Add an MCP server by address or as a local program, test it, tick which of its tools only read, sign in through your browser if it needs it, and remove it. Saving writes to `atrm.toml` (keeping its comments) and applies to the open conversation from your next message. A token you type is kept in the private `.env` file, never in the settings.
+- **Conversations that stay.** The page returns to the conversation you were in after a reload or a restart, lists your past conversations, and reopens any of them with its tool cards and drawn views. Each is a session file under `.atrm/sessions/`, so `atrm chat --session ui-<id>` continues one from the terminal. Deleting a conversation removes its transcript, scratchpad and quarantined originals. Names and pins are kept in `.atrm/conversations.json`.
 
 ![The web interface asking for approval after reading a file from an outside folder](web-ui.jpg)
 
