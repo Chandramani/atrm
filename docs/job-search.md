@@ -47,6 +47,60 @@ one or prove an external effect. Decisions have a separate append-only local
 history. Rejected and closed records leave the active shortlist but remain in the
 pipeline and source history. New imports and replay cannot reset your decision.
 
+## Bound the shortlist for review
+
+By default `atrm jobs shortlist` shows every active job. To review only the top of
+the existing ranking, pass a strictly positive integer:
+
+```sh
+atrm jobs shortlist --limit 3
+atrm jobs shortlist --limit 3 --output shortlists/top3.json
+```
+
+`--limit N` returns the first N active entries in their existing deterministic
+order, each with its full evidence, constraints and source references. If fewer
+than N are active, all are returned. A limited report adds a `selection` object:
+
+```json
+{
+  "selection": {
+    "limit": 3,
+    "total_jobs": 7,
+    "returned_jobs": 3,
+    "truncated": true
+  }
+}
+```
+
+- `limit`: the N you asked for.
+- `total_jobs`: the complete active shortlist count before slicing. Archived
+  (rejected/closed) and expired jobs are not in it; they stay in `archived_jobs`
+  and `expired_jobs`.
+- `returned_jobs`: how many entries this report contains.
+- `truncated`: `true` when active jobs were left out of this view.
+
+`discovery_status`, `incomplete_sources`, `sources`, `archived_jobs` and
+`expired_jobs` always describe the complete inventory, not the limited view.
+Without `--limit` the report is unchanged and has no `selection` key. With
+`--output`, the saved file has the same limited jobs and `selection` as the
+printed report (the printed report additionally carries the `export` receipt,
+whose `jobs` is the number saved). Export paths stay inside the workspace, files
+are private, and provenance is recorded exactly as for an unlimited export.
+
+Zero, negative and non-integer values such as `0`, `-1`, `1.5` or `abc` are
+rejected when the command line is parsed, before any database or file is created.
+There is no upper bound; a large N simply returns everything. The `jobs_shortlist`
+agent tool takes no limit and still returns the full shortlist.
+
+**This is a presentation limit, not a collection limit.** `--limit` only bounds
+how many already imported opportunities are displayed or exported. It does not
+fetch, rerank, archive, delete or change jobs, the profile, pipeline decisions,
+decision history or source snapshots; jobs outside the view are still stored and
+reappear when you omit or raise the limit. The `limits` in a
+[collection plan](job-collection.md) (requests, pages, records and wait time) are
+different: they bound what a source run may request and retain. Neither setting
+affects the other.
+
 ## Your career profile
 
 Put `career.json` in your configured workspace, then explicitly accept it:
@@ -229,3 +283,33 @@ controls; hosted MCP/public-provider adapters; and semantic matching evaluation.
 No installation, sign-in, source request, model evaluation, outreach or application
 is authorized merely by this roadmap. Historical meeting-review and injection
 evidence remains unchanged and does not measure this new workflow.
+
+Explicit export completion verification is available offline:
+
+```sh
+atrm jobs shortlist --limit 3 --output shortlists/top3.json --verify
+atrm jobs verification RECEIPT_ID
+```
+
+`--verify` requires `--output`. It computes the report once from a consistent logical
+input snapshot and one as-of time, writes the private export, and checks its exact
+UTF-8 bytes at the requested workspace path. `completion` contains the receipt ID,
+original contract (including an absent limit), report, logical inputs, SHA-256 digest,
+as-of and observation times, and typed acceptance evidence. Receipts are private,
+append-only records in the existing job store. They do not attest current posting
+validity or semantic job suitability.
+
+`verification` returns immutable `historical` proof alongside a new `current` check.
+Altered bytes fail; missing evidence is unknown; changed logical inputs make current
+acceptance unknown even when the old bytes remain intact. It never regenerates the
+report against later inputs or time. Both explicit operations exit nonzero when
+current acceptance is failed or unknown. Without `--verify`, output is unchanged.
+
+Application code can bind a `CompletionCheck` with an original JSON contract and a
+host checker, then pass it as `completion=` to `Agent.run` or `Live.ask`. A run's
+`status` describes model termination; its separate `verification` is
+`not_requested`, `verified`, `failed`, or `unknown`, with a reason and evidence.
+Checkers observe host evidence and run once. Model text cannot select the checker,
+approve its own work, or alter the contract. Ordinary chat has no acceptance
+contract. No automatic repair, additional model call, write permission or recovery
+replay is introduced by verification.

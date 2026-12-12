@@ -1,12 +1,18 @@
 import asyncio
 import contextvars
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date
 
+from .budget import BudgetError
+from .children import ChildConflict
 from .context import ContextBuilder, ResultGate, mark_untrusted, select_tools
+from .revisions import LocalRevisions
+from .run_journal import UNKNOWN, trailing_calls
 from .safety import QUARANTINE, QUESTION, clean_invisible, quarantined, veil
 from .tools import Registry, Tool, encode_result, object_schema
+from .verification import VerificationResult, verify
 
 CURRENT_CALL = contextvars.ContextVar("current_call", default=None)  # the tool call being executed
 
@@ -119,6 +125,7 @@ class Run:
     status: str  # "done", "step_limit" or "stopped"
     steps: int = 0
     usage: Usage = field(default_factory=Usage)
+    verification: VerificationResult = field(default_factory=VerificationResult)
 
 
 STOPPED = {
@@ -131,19 +138,17 @@ STOPPED = {
 
 
 def repair(messages):
-    """Make a saved history valid to send again.
+    """Make a saved history valid to send again, when there is no run journal to consult.
 
-    A run that was interrupted can end on tool calls with no results. Each gets a result saying
-    so, which keeps the history append-only.
+    A run that was interrupted can end on tool calls with no results. Without a record of what
+    happened, nothing is known about them: each gets a result saying its outcome is unknown, which
+    keeps the history append-only and does not claim the call never ran. A run journal
+    (run_journal.RunJournal.recover) can say more.
     """
-    if not messages or messages[-1]["role"] != "assistant":
-        return messages
-    content = messages[-1]["content"]
-    calls = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+    calls = trailing_calls(messages)
     if calls:
         messages.append({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": call["id"], "is_error": True,
-             "content": "Interrupted before this ran. It did not complete."}
+            {"type": "tool_result", "tool_use_id": call["id"], "is_error": True, "content": UNKNOWN}
             for call in calls
         ]})
     return messages
@@ -191,7 +196,18 @@ def split_recent(messages, keep):
     return messages[:cut], recent
 
 
-async def compact(client, model, messages, notes=None, keep_recent=2, usage=None):
+async def send(client, budget, kind, **request):
+    """One model request: straight to the client, or through the task's request budget."""
+    if budget is None:
+        return await client.messages.create(**request)
+    return await budget.create(client, kind, **request)
+
+
+# Tools a sub-agent never gets, even when they neither ask nor send.
+NOT_FOR_CHILDREN = ("delegate", "save_note", "present", "drawing_guide")
+
+
+async def compact(client, model, messages, notes=None, keep_recent=2, usage=None, budget=None):
     """Replace a long history with a summary of its older part.
 
     The most recent finished exchanges are kept word for word, and notes saved with save_note
@@ -200,8 +216,8 @@ async def compact(client, model, messages, notes=None, keep_recent=2, usage=None
     older, recent = split_recent(messages, keep_recent)
     if not older:  # everything is recent: summarise it all rather than keep the bulk
         older, recent = messages, []
-    response = await client.messages.create(
-        model=model, max_tokens=4000, system=SUMMARY_SYSTEM,
+    response = await send(
+        client, budget, "compaction", model=model, max_tokens=4000, system=SUMMARY_SYSTEM,
         messages=[{"role": "user", "content": "Summarise this conversation:\n\n" + transcript(older)}],
     )
     if usage is not None:
@@ -223,13 +239,15 @@ class Agent:
                  context="", on_event=None, today=None, memory=(), memory_budget=1500,
                  system_budget=8000, scratchpad=None, offload_chars=8000, compact_at=0,
                  max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM,
-                 quarantine="off", reader_model=None, vault=None, observe=None, presenting="", quarantine_system=None):
+                 quarantine="off", reader_model=None, vault=None, observe=None, presenting="", quarantine_system=None,
+                 journal=None, budgets=None, children=None, max_child_attempts=2, operations=None):
         self.client, self.model, self.registry = client, model, registry
         self.skills, self.max_steps, self.max_tokens = skills, max_steps, max_tokens
         self.context = context
         self.on_event = on_event or (lambda *event: None)
         self.today = today or date.today
-        self.memory, self.memory_budget, self.system_budget = list(memory), memory_budget, system_budget
+        self.memory_source = memory if callable(memory) else None
+        self.memory, self.memory_budget, self.system_budget = list(memory() if callable(memory) else memory), memory_budget, system_budget
         self.scratchpad, self.offload_chars = scratchpad, offload_chars
         self.compact_at, self.on_compact = compact_at, on_compact
         self.max_tools, self.core_tools = max_tools, set(core_tools)
@@ -249,10 +267,220 @@ class Agent:
         self.usage = Usage()
         self.delegations = 0
         self._systems = {}
+        # Optional run_journal.RunJournal: per-call receipts that survive an interruption. Without
+        # one, an interrupted history is closed with honest "outcome unknown" results.
+        self.journal = journal
+        self.operations = operations
+        self._batch = None
+        self._unsettled = set()  # ids of calls whose handler started and then failed
+        # Optional budget.BudgetLedger: with one, each run gets its own request budget, shared by
+        # every model call of that task (main loop, compaction, reader, web research, sub-agents).
+        self.budgets, self.budget = budgets, None
+        # Optional children.ChildJobs: durable records of each sub-agent job (needs the journal).
+        self.children = children if journal is not None else None
+        self.max_child_attempts = max_child_attempts
+        self.skill = None
+        self.sources = None  # a sub-agent's list of what its results came from, when collected
+        self.kind = "main"  # how this agent's own requests are labelled in a request budget
+        self.delegate_max_steps = 10
+        if journal is not None:
+            registry.before_dispatch = self._dispatching
+            registry.after_unsettled = self._unsettled_call
+
+    def _dispatching(self, name, arguments):
+        """The registry is about to start a handler: mark the call as possibly having had effect."""
+        call_id = CURRENT_CALL.get()
+        if self._batch is not None and call_id:
+            self.journal.dispatched(self._batch, call_id)
+
+    def _unsettled_call(self, name, arguments):
+        """A started handler failed: its error is observed, its effect is not known."""
+        call_id = CURRENT_CALL.get()
+        if call_id:
+            self._unsettled.add(call_id)
+
+    def side_effect(self, name):
+        """Whether a tool can change something or send something."""
+        tool = self.registry.tools.get(name)
+        return tool is None or bool(tool.requires_approval or tool.network)
+
+    def recover(self, messages):
+        """Close an interrupted history: from the journal when there is one, honestly otherwise."""
+        if self.journal is None:
+            return repair(messages)
+        if self.children is None:
+            return self.journal.recover(messages, self.registry.taint, self.side_effect)
+        # This object holds the session's single-writer lock and no sub-agent of its own is
+        # running now, so any job still marked running here was interrupted.
+        self.children.interrupt_unfinished()
+        return self.journal.recover(messages, self.registry.taint, self.side_effect, resolve=self._child_outcome)
+
+    async def _model(self, kind, **request):
+        return await send(self.client, self.budget, kind, **request)
+
+    # ------------------------------------------------------------- sub-agent jobs
+
+    def _readonly(self, scope):
+        """The tools a sub-agent may have now: only tools that never ask and cannot send, and
+        nothing that writes, remembers, reaches another system or delegates further."""
+        return [tool for tool in self.registry.tools.values()
+                if not tool.requires_approval and not tool.network and tool.name not in NOT_FOR_CHILDREN
+                and (scope is None or self.registry.in_scope(tool.name))]
+
+    def _child_problem(self, job):
+        """Why a finished sub-agent job's receipt cannot be reused as verified now, or None."""
+        if "delegate" not in self.registry.tools:
+            return "delegation is no longer enabled"
+        if job["skill"] is not None and job["skill"] not in self.skills:
+            return f"the skill {job['skill']!r} it ran under is gone"
+        current = self.skills[job["skill"]].get("tools") if job["skill"] else None
+        if (sorted(current) if current is not None else None) != job["scope"]:
+            return "its capability scope has changed"
+        saved, scope = self.registry.scope, current
+        try:
+            self.registry.scope = scope
+            available = {tool.name for tool in self._readonly(scope)}
+        finally:
+            self.registry.scope = saved
+        if not set(job["tools"]) <= available:
+            return "a read-only tool it had is no longer granted"
+        sources = job["sources"] or []
+        if any(not isinstance(s, dict) or s.get("kind") == "remote" for s in sources):
+            return "it read remote sources, which have no trusted freshness check"
+        if any(s.get("kind") != "local-file-v1" for s in sources):
+            return "part of what it read has no revision evidence"
+        if sources and self.registry.revisions is None:
+            return "there is no workspace to recheck its sources against"
+        revisions = LocalRevisions(self.registry.revisions.root, lambda: scope) if sources else None
+        for source in sources:
+            verdict = revisions.check(source)
+            if verdict["status"] != "fresh":
+                return f"its source {source.get('path')!r} is {verdict['status']}: {verdict['reason']}"
+        return None
+
+    def _child_outcome(self, call, row):
+        """A started delegate call with no result: its sub-agent job's receipt, rechecked, or a note."""
+        if call["name"] != "delegate" or self.children is None:
+            return None
+        job = self.children.for_call(row["run"], call["id"])
+        if job is None or job["brief"] != call["input"].get("task"):
+            return None
+        hint = f"`atrm recovery --children --session {self.journal.session}`"
+        if job["state"] != "completed":
+            left = job["max_attempts"] - job["attempt"]
+            retry = (f" It can be retried explicitly with `atrm recovery retry-child --session {self.journal.session} "
+                     f"--job {job['job_id']}` ({left} attempt{'s' if left != 1 else ''} left)." if left > 0
+                     else " It has no attempts left.")
+            return (f"Sub-agent job {job['job_id']} is {job['state']} after attempt {job['attempt']} of "
+                    f"{job['max_attempts']}; its request charges are kept.{retry}")
+        problem = self._child_problem(job)
+        if problem:
+            return (f"Sub-agent job {job['job_id']} finished, but its result is not reused as verified: "
+                    f"{problem}. The receipt is kept as history; see {hint}.")
+        text = mark_untrusted(job["receipt"], "delegate") if job["outside"] else job["receipt"]
+        block = {"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": False}
+        source = (job["taint_source"] or "delegate") if job["outside"] else None
+        # Make the reuse durable, so the next recovery replays the same block from the journal.
+        self.journal.confirm((row["run"], row["step"]), call["id"], block, bool(source), source)
+        return block, source
+
+    def _worker(self, model, readonly, base_system, number=None, max_steps=10):
+        tag = f"sub {number}" if number is not None else "sub"
+        worker = Agent(
+            self.client, model or self.model, readonly, {}, max_steps, self.max_tokens, self.context,
+            lambda kind, name, payload, *rest: self.on_event(kind, name, payload, tag, *rest[1:]),
+            self.today, scratchpad=self.scratchpad, offload_chars=self.offload_chars,
+            max_tools=self.max_tools, core_tools=self.core_tools,
+            base_system=SUB_SYSTEM if base_system is None else base_system,
+            quarantine=self.quarantine, reader_model=self.reader_model, vault=self.vault,
+            observe=lambda event: self.observe({**event, "subagent": number}),
+            quarantine_system=self.quarantine_system, operations=self.operations,
+        )
+        worker.sources, worker.kind = [], "subagent"
+        return worker
+
+    async def retry_child(self, job_id):
+        """Explicitly run the next attempt of an interrupted or failed sub-agent job, with the same
+        brief, model, read-only tools and scope, against the same budget. Returns (attempt, text)."""
+        attempt, (_, text) = await self._retry_child(job_id)
+        return attempt, text
+
+    async def _retry_child(self, job_id):
+        if self.children is None:
+            raise ChildConflict("Sub-agent jobs are not recorded in this session.")
+        job = self.children.get(job_id)
+        if job is None or job["session"] != self.journal.session:
+            raise LookupError(f"No sub-agent job {job_id!r} in session {self.journal.session!r}.")
+        if job["state"] not in ("failed", "interrupted"):
+            raise ChildConflict(f"Sub-agent job {job_id} is {job['state']}; only a failed or interrupted job is retried.")
+        problem = self._child_problem({**job, "sources": []})
+        if problem:
+            raise ChildConflict(f"Sub-agent job {job_id} is not retried: {problem}.")
+        if job["budget_id"]:
+            if self.budgets is None:
+                raise ChildConflict(f"Sub-agent job {job_id} ran under a request budget, which is not enabled now; "
+                                    "it is not retried without one.")
+            self.budget = self.budgets.open(job["budget_id"])
+            state = self.budget.summary()
+            if state["state"] != "open":
+                raise ChildConflict(f"Sub-agent job {job_id} is not retried: its request budget has stopped "
+                                    f"({state['stop_reason']}). Its charges are kept.")
+        else:
+            self.budget = self.budgets.open(label="child retry") if self.budgets is not None else None
+        attempt, token = self.children.claim(job_id, retry=True)
+        readonly = Registry(None, self.registry.timeout, taint=self.registry.taint)
+        readonly.scope = job["scope"]
+        for name in job["tools"]:
+            readonly.add(self.registry.tools[name])
+        worker = self._worker(job["model"], readonly, None, max_steps=self.delegate_max_steps)
+        return attempt, await self._run_attempt(job_id, attempt, token, worker, job["brief"])
+
+    async def _run_attempt(self, job_id, attempt, token, worker, brief, number=None):
+        taint = self.registry.taint
+        before = taint.touches
+        try:
+            result = await worker.run(brief, budget=self.budget)
+        except asyncio.CancelledError:
+            if job_id:
+                self.children.end(job_id, attempt, token, "interrupted", "cancelled while running")
+            raise
+        except BaseException as error:
+            if job_id:
+                self.children.end(job_id, attempt, token, "failed", f"{type(error).__name__}: {error}"[:500])
+            raise
+        note = "" if result.status == "done" else f"\n[The sub-agent did not finish: {result.status}.]"
+        label = f"Sub-agent {number}" if number is not None else "Sub-agent"
+        text = (f"[{label}: {result.steps} steps]\n" + result.answer + note)[:40_000]
+        outside = taint.touches > before
+        if job_id:
+            self.children.publish(job_id, attempt, token, text, result.status, outside,
+                                  taint.source if outside else None, worker.sources)
+        return result, text
+
+    def guard(self, call):
+        """A refusal when this side-effecting call could repeat an earlier one whose outcome is
+        unknown, or None. Checked before any approval is asked for."""
+        if self.journal is None or not self.side_effect(call["name"]):
+            return None
+        earlier = self.journal.blocking(call["name"], exclude_run=self._batch[0] if self._batch else None,
+                                        arguments=call["input"])
+        if not earlier:
+            return None
+        return {"error": f"Not run: an earlier {earlier['tool']} call in this session (call {earlier['call_id']}) "
+                         "has an unknown outcome: no observation was recorded, or it was interrupted or failed. "
+                         "Its outcome is unknown. It may already "
+                         "have taken effect. Do not retry it another way; tell the user to inspect it with "
+                         f"`atrm recovery --session {self.journal.session}` and resolve it before {call['name']} "
+                         "can run."}
 
     def system(self, skill=None):
         """The system prompt, built to a budget. It is built once per skill and reused, so the
         prefix the provider caches stays the same for the whole session."""
+        if self.memory_source is not None:
+            current = list(self.memory_source())
+            if current != self.memory:
+                self.memory = current
+                self._systems.clear()
         if skill in self._systems:
             self.report = self._systems[skill][1]
             return self._systems[skill][0]
@@ -286,6 +514,7 @@ class Agent:
 
     def enable_delegation(self, model=None, max_steps=10, limit=8, base_system=None):
         """Register the delegate tool: a sub-agent with its own context and read-only tools."""
+        self.delegate_max_steps = max_steps
         async def delegate(arguments):
             if self.delegations >= limit:
                 return {"error": f"No more than {limit} sub-agents per task. Finish with what you have."}
@@ -296,26 +525,22 @@ class Agent:
             # The sub-agent shares the taint: if it reads outside content, so has this session.
             readonly = Registry(None, self.registry.timeout, taint=self.registry.taint)
             readonly.scope = self.registry.scope  # a skill's limits apply to its sub-agents too
-            for tool in self.registry.tools.values():
-                # Only tools that never ask and cannot send: nothing that writes, remembers,
-                # reaches another system or delegates further.
-                if (not tool.requires_approval and not tool.network
-                        and tool.name not in ("delegate", "save_note", "present", "drawing_guide")):
-                    readonly.add(tool)
-            worker = Agent(
-                self.client, model or self.model, readonly, {}, max_steps, self.max_tokens, self.context,
-                lambda kind, name, payload, *rest: self.on_event(kind, name, payload, f"sub {number}", *rest[1:]),
-                self.today, scratchpad=self.scratchpad, offload_chars=self.offload_chars,
-                max_tools=self.max_tools, core_tools=self.core_tools, base_system=SUB_SYSTEM if base_system is None else base_system,
-                quarantine=self.quarantine, reader_model=self.reader_model, vault=self.vault,
-                observe=lambda event: self.observe({**event, "subagent": number}),
-                quarantine_system=self.quarantine_system,
-            )
-            result = await worker.run(arguments["task"])
+            for tool in self._readonly(self.registry.scope):
+                readonly.add(tool)
+            worker = self._worker(model, readonly, base_system, number, max_steps)
+            job_id = attempt = token = None
+            call_id = CURRENT_CALL.get()
+            if self.children is not None and self._batch is not None and call_id:
+                # Durable before the sub-agent makes any request: its inputs, scope and budget.
+                job_id = self.children.admit(
+                    self._batch[0], self._batch[1], call_id, arguments["task"], model or self.model,
+                    list(readonly.tools), self.registry.scope, self.skill, self.budget.id if self.budget else None,
+                    self.max_child_attempts)
+                attempt, token = self.children.claim(job_id)
+            result, text = await self._run_attempt(job_id, attempt, token, worker, arguments["task"], number)
             self.observe({"type": "subagent_end", "number": number, "status": result.status, "steps": result.steps})
             self.usage.absorb(result.usage, side=self.other(model))
-            note = "" if result.status == "done" else f"\n[The sub-agent did not finish: {result.status}.]"
-            return (f"[Sub-agent {number}: {result.steps} steps]\n" + result.answer + note)[:40_000]
+            return text
 
         self.registry.add(Tool(
             "delegate",
@@ -332,10 +557,13 @@ class Agent:
         The agent that can act never sees the original text, only this summary of it, so there
         is nothing in front of it to obey.
         """
-        response = await self.client.messages.create(
-            model=self.reader_model or self.model, max_tokens=2000, system=self.quarantine_system,
-            messages=[{"role": "user", "content": f"The user's task: {self.task}\n\nContent from {source}:\n\n"
-                                                  + content[:150_000]}])
+        try:
+            response = await self._model(
+                "reader", model=self.reader_model or self.model, max_tokens=2000, system=self.quarantine_system,
+                messages=[{"role": "user", "content": f"The user's task: {self.task}\n\nContent from {source}:\n\n"
+                                                      + content[:150_000]}])
+        except BudgetError as refused:
+            return f"[This content was withheld: the quarantine reader was not run. {refused}]"
         spent = Usage()
         spent.add(response.usage)
         self.usage.absorb(spent, side=self.other(self.reader_model))
@@ -354,8 +582,8 @@ class Agent:
         """Register ask_reader: a narrow question about quarantined content, answered by the reader."""
         async def ask_reader(arguments):
             content = self.vault.open(arguments["source_id"])
-            response = await self.client.messages.create(
-                model=self.reader_model or self.model, max_tokens=600, system=QUESTION,
+            response = await self._model(
+                "ask_reader", model=self.reader_model or self.model, max_tokens=600, system=QUESTION,
                 messages=[{"role": "user", "content": f"Question: {arguments['question'][:500]}\n\nContent:\n\n"
                                                       + content[:150_000]}])
             spent = Usage()
@@ -394,8 +622,8 @@ class Agent:
             conversation = [{"role": "user", "content": arguments["question"][:2000]}]
             parts, sources, searches = [], {}, 0
             for _ in range(4):  # a long search can pause; sending it back lets it carry on
-                response = await self.client.messages.create(
-                    model=model or self.model, max_tokens=4000, system=RESEARCH_SYSTEM,
+                response = await self._model(
+                    "web_research", model=model or self.model, max_tokens=4000, system=RESEARCH_SYSTEM,
                     messages=conversation, tools=[search])
                 spent = Usage()
                 spent.add(response.usage)
@@ -441,9 +669,20 @@ class Agent:
         CURRENT_CALL.set(call["id"])
         taint = self.registry.taint
         before, strict_before = taint.touches, taint.strict
-        result = await self.registry.execute(call["name"], call["input"])
+        refusal = self.guard(call)
+        result = refusal or await self.registry.execute(call["name"], call["input"])
         failed = isinstance(result, dict) and "error" in result
         outside = taint.touches > before  # server errors can carry outside instructions too
+        if self.sources is not None:
+            # What a sub-agent's answer rests on: a byte revision of a workspace file, or something
+            # with no freshness evidence (remote when it came from outside).
+            observation = result.get("observation") if isinstance(result, dict) and not failed else None
+            if isinstance(observation, dict) and observation.get("kind") == "local-file-v1":
+                self.sources.append(observation)
+            else:
+                tool = self.registry.tools.get(call["name"])
+                self.sources.append({"kind": "remote" if outside or (tool and tool.untrusted) else "unverified",
+                                     "tool": call["name"]})
         raw, extra = encode_result(result), []
         if outside:
             raw, invisible = clean_invisible(raw)
@@ -459,13 +698,27 @@ class Agent:
         if outside:
             text = mark_untrusted(text, call["name"])
             note = " · ".join(filter(None, [note, *extra, "outside content"]))
+        block = {"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": failed}
+        if self.journal is not None and self._batch is not None:
+            # Durable before the next call starts, and for each sub-agent as it finishes.
+            self.journal.confirm(self._batch, call["id"], block, outside, taint.source if outside else None,
+                                 effect_unknown=call["id"] in self._unsettled)
         self.on_event("result", call["name"], result, "", note)
         self.observe({"type": "tool_end", "id": call["id"], "name": call["name"], "content": text,
                       "failed": failed, "note": note, "outside": outside})
-        return {"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": failed}
+        return block
 
-    async def run(self, task, messages=None, skill=None, on_step=None):
-        messages = repair(list(messages or []))
+    async def run(self, task, messages=None, skill=None, on_step=None, *, completion=None, budget=None):
+        messages = self.recover(list(messages or []))
+        guard = self.operations.admission('task') if self.operations is not None else nullcontext()
+        with guard:
+            limit = self.operations.effective_steps(self.max_steps) if self.operations is not None else self.max_steps
+            run_id = self.journal.new_run() if self.journal is not None else None
+            # Helpers/children keep the parent's budget; a new accepted task gets its own.
+            self.budget = budget if budget is not None else (
+                self.budgets.open(run=run_id) if self.budgets is not None else None)
+        self.skill = skill
+        self._batch = None
         # While a skill that names its tools is running, nothing else can be called.
         self.registry.scope = self.skills[skill].get("tools") if skill else None
         system, tools = self.system(skill), self.tools_for(task, skill)
@@ -475,8 +728,10 @@ class Agent:
         self.registry.history = lambda: messages  # read when an action is reviewed
         gate = ResultGate(self.scratchpad, self.offload_chars, messages)
         messages.append({"role": "user", "content": task})
-        for step in range(1, self.max_steps + 1):
-            response = await self.client.messages.create(
+        for step in range(1, limit + 1):
+            system = self.system(skill)
+            response = await self._model(
+                self.kind,
                 model=self.model,
                 max_tokens=self.max_tokens,
                 system=system,
@@ -501,8 +756,11 @@ class Agent:
                 messages.append({"role": "assistant",
                                  "content": blocks or [{"type": "text", "text": text}]})
                 self.observe({"type": "text", "text": text, "final": True})
-                return Run(text, messages, status, step, usage)
+                return Run(text, messages, status, step, usage, verify(completion))
             messages.append({"role": "assistant", "content": blocks})
+            if self.journal is not None:
+                # Recorded before anything runs: a call still "admitted" later provably never started.
+                self._batch = self.journal.admit(run_id, task, step, calls, self.side_effect)
             if on_step:
                 on_step(messages, usage)  # save before acting: a run stopped at an approval keeps the request
             if text.strip():
@@ -525,12 +783,12 @@ class Agent:
             messages.append({"role": "user", "content": results})
             if on_step:
                 on_step(messages, usage)  # save now: an interrupted run keeps what it did
-            if self.compact_at and usage.context_tokens > self.compact_at and step < self.max_steps:
+            if self.compact_at and usage.context_tokens > self.compact_at and step < limit:
                 # The task has outgrown its budget part-way: summarise and carry on.
                 if self.on_compact:
                     self.on_compact(messages)
                 notes = self.scratchpad.notes() if self.scratchpad else None
-                messages = await compact(self.client, self.model, messages, notes, usage=usage)
+                messages = await compact(self.client, self.model, messages, notes, usage=usage, budget=self.budget)
                 messages.append({"role": "user", "content": "Continue the task you were given: " + task
                                  + "\nThe summary above says what is already done. Do not repeat finished work."})
                 usage.context_tokens = 0
@@ -538,4 +796,4 @@ class Agent:
                     on_step(messages, usage)
         answer = "Stopped at the step limit. Completed actions remain in the conversation."
         messages.append({"role": "assistant", "content": [{"type": "text", "text": answer}]})
-        return Run(answer, messages, "step_limit", self.max_steps, usage)
+        return Run(answer, messages, "step_limit", limit, usage, verify(completion))

@@ -154,11 +154,24 @@ def arguments_of(raw):
     return arguments
 
 
-def usage_of(prompt, completion, cached, searches=0):
-    """Token counts in Anthropic's terms: cached input is counted apart from the rest."""
+def usage_of(prompt, completion, cached, searches=0, reported=True, searches_reported=False):
+    """Token counts in Anthropic's terms: cached input is counted apart from the rest.
+
+    `reported` is False when the provider's reply carried no usable counts. The numbers are then
+    zeros for display only; a request budget treats such usage as unknown, never as zero.
+    `searches_reported` is False when the search count was derived from the reply's content (its
+    search items or queries) rather than reported by the provider as billed: the count is then kept
+    for display, but a request budget treats it as unknown."""
     return SimpleNamespace(input_tokens=max(prompt - cached, 0), output_tokens=completion,
                            cache_read_input_tokens=cached, cache_creation_input_tokens=0,
-                           server_tool_use=SimpleNamespace(web_search_requests=searches))
+                           server_tool_use=SimpleNamespace(web_search_requests=searches,
+                                                           authoritative=searches_reported),
+                           reported=reported)
+
+
+def counted(used, *keys):
+    """Whether a usage record holds every one of these counts as a whole number."""
+    return isinstance(used, dict) and all(isinstance(used.get(k), int) and not isinstance(used.get(k), bool) for k in keys)
 
 
 def from_chat(data):
@@ -177,10 +190,12 @@ def from_chat(data):
         reason = "tool_use"
     else:
         reason = {"length": "max_tokens", "content_filter": "refusal"}.get(finish, "end_turn")
+    reported = counted(data.get("usage"), "prompt_tokens", "completion_tokens")
     used = data.get("usage") or {}
     cached = (used.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
     return SimpleNamespace(content=blocks, stop_reason=reason,
-                           usage=usage_of(used.get("prompt_tokens") or 0, used.get("completion_tokens") or 0, cached))
+                           usage=usage_of(used.get("prompt_tokens") or 0, used.get("completion_tokens") or 0, cached,
+                                          reported=reported))
 
 
 def from_responses(data):
@@ -199,6 +214,7 @@ def from_responses(data):
                     cited = [{"type": "web_search_result_location", "url": note["url"], "title": note.get("title") or ""}
                              for note in part.get("annotations") or [] if note.get("type") == "url_citation" and note.get("url")]
                     blocks.append(Part(type="text", text=part["text"], **({"citations": cited} if cited else {})))
+    reported = counted(data.get("usage"), "input_tokens", "output_tokens")
     used = data.get("usage") or {}
     cached = (used.get("input_tokens_details") or {}).get("cached_tokens") or 0
     incomplete = (data.get("incomplete_details") or {}).get("reason")
@@ -206,7 +222,8 @@ def from_responses(data):
     if any(block["type"] == "tool_use" for block in blocks):
         reason = "tool_use"
     return SimpleNamespace(content=blocks, stop_reason=reason,
-                           usage=usage_of(used.get("input_tokens") or 0, used.get("output_tokens") or 0, cached, searches))
+                           usage=usage_of(used.get("input_tokens") or 0, used.get("output_tokens") or 0, cached, searches,
+                                          reported=reported))
 
 
 def explain(status, detail, key_name):
@@ -403,9 +420,15 @@ def from_gemini(data, signatures):
         reason = "end_turn"
     used = data.get("usageMetadata") or {}
     output = (used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0)  # reasoning is charged as output
+    # Gemini leaves out the reply's count when the reply is empty; the total then shows nothing beyond
+    # the prompt, reasoning and tool-use counts. Anything else missing is unreported, not zero.
+    reported = counted(used, "promptTokenCount") and (
+        counted(used, "candidatesTokenCount")
+        or (counted(used, "totalTokenCount") and used["totalTokenCount"] <= used["promptTokenCount"]
+            + (used.get("thoughtsTokenCount") or 0) + (used.get("toolUsePromptTokenCount") or 0)))
     return SimpleNamespace(content=blocks, stop_reason=reason,
                            usage=usage_of(used.get("promptTokenCount") or 0, output, used.get("cachedContentTokenCount") or 0,
-                                          len(grounding.get("webSearchQueries") or [])))
+                                          len(grounding.get("webSearchQueries") or []), reported=reported))
 
 
 class GeminiMessages:

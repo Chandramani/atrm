@@ -1,5 +1,6 @@
 """Job commands: local operations by default; source collection requires explicit --live."""
 
+import argparse
 import json
 import tomllib
 from pathlib import Path
@@ -7,6 +8,13 @@ from pathlib import Path
 from ..paths import state_dir
 from .contracts import STAGES
 from .workflow import Workflow
+
+
+def positive_integer(text):
+    """Strict count for argparse: ASCII digits only, at least 1 (no signs, spaces or underscores)."""
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {text!r}")
+    return int(text)
 
 
 def add_parser(sub):
@@ -20,6 +28,11 @@ def add_parser(sub):
     ingest.add_argument("path")
     show = commands.add_parser("shortlist", help="Explain literal evidence matches, constraints and unknowns")
     show.add_argument("--output", help="Also save the report to this workspace path")
+    show.add_argument("--limit", type=positive_integer, metavar="N",
+                      help="Show at most N jobs from the existing ranking; does not collect, rerank or change jobs")
+    show.add_argument("--verify", action="store_true", help="Verify exact exported bytes and persist a snapshot receipt; requires --output")
+    verify = commands.add_parser("verification", help="Inspect immutable historical proof and recheck current artifact bytes")
+    verify.add_argument("receipt", help="Receipt ID returned by shortlist --verify")
     commands.add_parser("pipeline", help="Show local tracking and source history")
     collect = commands.add_parser("collect", help="Review a collection plan; source requests require --live")
     collect.add_argument("--plan", required=True, help="Collection-plan JSON file inside the workspace")
@@ -62,6 +75,8 @@ def demo(directory):
 
 
 async def run(args):
+    if args.jobs_command == "shortlist" and args.verify and not args.output:
+        raise ValueError("--verify requires --output")
     if args.jobs_command == "demo":
         result = demo(args.directory)
     else:
@@ -80,13 +95,23 @@ async def run(args):
             result = workflow.set_profile(args.file) if args.file else workflow.profile()
         elif args.jobs_command == "import":
             result = workflow.import_snapshot(args.path)
+        elif args.jobs_command == "verification":
+            result = workflow.recheck_verification(args.receipt)
+        elif args.jobs_command == "shortlist" and args.verify:
+            result = workflow.verified_export(args.output, args.limit)
         elif args.jobs_command == "shortlist":
-            result = workflow.shortlist()
-            if args.output:
-                result["export"] = workflow.export(args.output)
+            # Compute once so the saved file is exactly the report shown (minus this receipt).
+            target = workflow.file(args.output) if args.output else None
+            result = workflow.shortlist(args.limit)
+            if target:
+                result["export"] = workflow._save(target, result)
         elif args.jobs_command == "mark":
             result = workflow.mark(args.job_id, args.stage, args.reason)
         else:
             result = workflow.pipeline()
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    if args.jobs_command == "shortlist" and args.verify:
+        return 0 if result["completion"]["verification"]["status"] == "verified" else 1
+    if args.jobs_command == "verification":
+        return 0 if result["current"]["status"] == "verified" else 1
     return 0

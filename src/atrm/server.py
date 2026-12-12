@@ -224,6 +224,11 @@ class Thread:
                           "input_tokens": used.input_tokens + used.cache_read_tokens + used.cache_write_tokens + used.side_input_tokens,
                           "cached_tokens": used.cache_read_tokens, "output_tokens": used.output_tokens + used.side_output_tokens,
                           "cost": round(cost, 4) if cost is not None else None, "status": result.status}
+            budget = getattr(self.live, "budget", None)
+            if budget is not None:  # read-only: what this task's request budget used and has left
+                summary = budget.summary()
+                self.usage["budget"] = {key: summary[key] for key in
+                                        ("budget_id", "state", "stop_reason", "used", "limits", "remaining", "note")}
             self.queue.put_nowait(("finished", result))
         except cli.MODEL_ERRORS as error:
             self.queue.put_nowait(("error", cli.explain(error)))
@@ -280,9 +285,15 @@ class Thread:
                 self.task.cancel()  # the page went away mid-task; finished steps are already saved
 
 
-def as_shown(history, thread_id):
+def as_shown(history, thread_id, pending=None):
     """A saved conversation as the messages a chat shows: what was asked, what was said, each tool
-    call with its result. Thinking is left out, and so is the bookkeeping around summaries."""
+    call with its result. Thinking is left out, and so is the bookkeeping around summaries.
+
+    `pending` maps the id of a call that has no result yet to what the run journal knows about it.
+    A call it does not cover is shown as having an unknown outcome, never as not run."""
+    from .run_journal import UNKNOWN
+
+    pending = pending or {}
     shown, answered = [], set()
     for message in history:
         if message["role"] == "user" and isinstance(message["content"], list):
@@ -307,10 +318,10 @@ def as_shown(history, thread_id):
                     "name": call["name"], "arguments": json.dumps(call["input"], ensure_ascii=False)}} for call in calls]
             if text or calls:
                 shown.append(entry)
-            for call in calls:  # a call that never got a result was cut off before it ran
+            for call in calls:  # a call that never got a result was interrupted
                 if call["id"] not in answered:
                     shown.append({"id": f"{base}-{call['id']}", "role": "tool", "tool_call_id": call["id"],
-                                  "content": json.dumps({"error": "Interrupted before this ran."})})
+                                  "content": pending.get(call["id"], json.dumps({"error": UNKNOWN}))})
         else:
             for number, block in enumerate(content):
                 if block.get("type") == "tool_result":
@@ -318,6 +329,15 @@ def as_shown(history, thread_id):
                     shown.append({"id": f"{base}-{number}", "role": "tool", "tool_call_id": block["tool_use_id"],
                                   "content": result if isinstance(result, str) else json.dumps(result)})
     return shown
+
+
+def shown_result(content):
+    """A recovered result as the chat shows it: a stored result unchanged, an outcome note as an error."""
+    from .run_journal import NOT_RUN, UNKNOWN
+
+    if not isinstance(content, str):
+        return json.dumps(content)
+    return json.dumps({"error": content}) if content == NOT_RUN or content.startswith(UNKNOWN) else content
 
 
 def title_of(history):
@@ -453,11 +473,16 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             thread.queue = asyncio.Queue()
         path = session_file(thread_id)
         history, _ = cli.load_session(path)
+        pending = {}
+        if history and (state_dir(base) / "run-journal.sqlite").exists():
+            # Read-only: what the journal knows about calls left without a result.
+            blocks, _ = cli.open_journal(base, path.stem, lock=False).outcomes(history)
+            pending = {b["tool_use_id"]: shown_result(b["content"]) for b in blocks}
 
         async def replay():
             yield encoder.encode(RunStartedEvent(thread_id=thread_id, run_id=run_input.run_id))
             if history:
-                yield encoder.encode(MessagesSnapshotEvent(messages=as_shown(history, thread_id)))
+                yield encoder.encode(MessagesSnapshotEvent(messages=as_shown(history, thread_id, pending)))
             yield encoder.encode(StateSnapshotEvent(snapshot={
                 "session": path.stem, "model": config["model"], "outside_content": cli.session_taint(path),
                 "private_data": bool(history), "tools": thread.tools if thread else {},
@@ -545,6 +570,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                 removed = True
         for folder in ("scratch", "quarantine"):
             shutil.rmtree(state_dir(base) / folder / path.stem, ignore_errors=True)
+        if (state_dir(base) / "run-journal.sqlite").exists():
+            cli.open_journal(base, path.stem, lock=False).forget()
         if labels.pop(path.stem[3:], None) is not None:
             save_labels()
         return cors(JSONResponse({"removed": removed}), request)

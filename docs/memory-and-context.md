@@ -104,3 +104,35 @@ atrm run "Prep for Thursday's Northwind call" --skill meeting-prep
 ```
 
 A skill can name the only tools it may use, as a `tools:` list in its header, with `*` as a wildcard (`tools: [read_file, search_files, write_file, "gmail_*"]`). While it runs, nothing else can be called. A skill of your own with the same name as a built-in one replaces it. Skills guide the model; their actions pass through the same validation and approval as everything else. Scripts and other files in a skill folder are not run or loaded. To add a native tool, register a `Tool` with a JSON Schema, an async handler that takes the arguments as one dict, and an approval policy (see `tools.py`).
+
+### Memory lifecycle and freshness
+
+Normal CLI and web sessions refresh standing memory before each model request. An unchanged
+standing view keeps the cached prompt. Corrections and forgetting in another session therefore
+apply within a long task as well as between tasks. Delegated workers do not receive standing
+memory by default; host callers supplying memory should pass a callable for a current view.
+
+`atrm memory show ID_OR_KEY` reports provenance, generation, expiry and status.
+`atrm memory correct ID "replacement"` makes an explicit user-authorized correction.
+`atrm memory add "temporary fact" --key notice --expires 2027-01-01T12:00:00Z` adds optional
+fact expiry. Facts and preferences without an expiry remain permanent.
+
+Normal sessions store memories derived after source reads as observed claims. They remain
+searchable and labelled with historical source observations, but do not become standing
+instructions or replace user-authorized preferences. Explicit CLI correction can authorize a
+new standing value. A recorded observation is evidence of a past read, not a grant or proof that
+a source is still current. Approval and quarantine checks continue to apply. The low-level
+`memory_tools` API preserves legacy behavior unless its host sets `observe_sources=True`;
+normal application registration always enables it. Historical eval adapters keep their old policy.
+
+Cooperating processes use a stable lock and durable generation counters. Stale updates are
+rejected; unrelated session records merge with current data. Forgetting removes the selected
+record from JSONL and current derived views and never revives its previous value. This does
+not erase transcripts, archives, backups or forensic filesystem copies.
+
+Content and generation metadata are separate private files. Publication is fail-closed, not a
+cross-file atomic transaction: an interruption between replacements or lost/corrupt generation
+metadata makes the store unavailable until a known-consistent pair is restored. It never
+reconstructs lower counters from incomplete history. Keep the content, metadata and lock marker
+together when backing up the store. These local controls assume cooperating writers; they do
+not defend against a user deliberately replacing all private state.

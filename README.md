@@ -131,6 +131,8 @@ It runs on your machine. Sessions, memory and working files are plain files unde
 - [Every setting](docs/reference.md#settings) and [how the code is organised](docs/reference.md#how-it-works)
 - [Development and tests](docs/reference.md#development)
 - [Recovery for Calendar and Drive actions](docs/google-actions.md)
+- [Interrupted runs and tool-call recovery](docs/run-recovery.md)
+- [Request budgets and durable sub-agent jobs](docs/request-budget.md)
 
 ## Meeting-brief quality evaluation development
 
@@ -143,3 +145,12 @@ A [ten-episode live development pilot](evals/meeting_review/quality/results/pilo
 is recorded; semantic review remains pending. No new reserved set is claimed.
 
 MIT licensed.
+
+### Memory, exact action grants and local runtime contracts
+
+Memory now supports provenance, generations, expiry and current prompt views; see
+[Memory and context](docs/memory-and-context.md). Opt-in exact Google action approvals and
+revocation are described in [Action grants](docs/action-grants.md).
+[Local operations](docs/local-operations.md) covers offline runtime contracts, receipt diagnosis,
+pause/resume and explicitly reviewed bounded loop profiles. All evaluation providers are scripted;
+no credentials or paid provider calls are needed for `atrm ops eval`.
