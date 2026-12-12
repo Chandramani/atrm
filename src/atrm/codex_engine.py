@@ -17,9 +17,27 @@ from .providers import ModelError, Part
 from .verification import verify
 
 # Native execution surfaces must not become an alternative route around Registry approvals.
-DISABLED = ('shell_tool', 'code_mode', 'code_mode_host', 'apps', 'plugins', 'remote_plugin',
-            'hooks', 'multi_agent', 'multi_agent_v2', 'browser_use', 'browser_use_external',
-            'computer_use', 'in_app_browser', 'memories', 'shell_snapshot')
+# `code_mode_host` stays on: Codex dispatches the tools ATRM supplies through it, and with it off
+# every ATRM tool call fails inside Codex without reaching ATRM. Everything it would otherwise
+# offer beside ATRM's tools is switched off here, and `turn` stops on any native activity.
+DISABLED = ('shell_tool', 'unified_exec', 'unified_exec_tty', 'shell_snapshot', 'code_mode', 'code_mode_only',
+            'apps', 'plugins', 'remote_plugin', 'hooks', 'multi_agent', 'multi_agent_v2', 'collaboration_modes',
+            'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'computer_use', 'in_app_browser',
+            'in_app_local_automation', 'memories', 'goals', 'image_generation', 'view_image', 'sleep_tool',
+            'tool_suggest', 'skill_search', 'request_permissions_tool', 'realtime_conversation', 'worktrees',
+            'workspace_dependencies')
+
+# Codex tells the model its own sandbox is read-only. That is about Codex's native tools, which
+# are off; without this note the model declines to call ATRM's writing tools at all.
+NATIVE_NOTE = """
+
+How your tools work here: use only the ATRM tools supplied to you. Your own shell, file, patch, agent and
+permission tools are unavailable, and anything you were told about a read-only sandbox, filesystem or
+approval policy describes those native tools only. It says nothing about the ATRM tools. ATRM tools such
+as write_file and append_file can change the user's workspace: ATRM asks the user for approval where it
+is needed and reports the outcome in the tool result. So when a task needs a change, call the ATRM tool
+and go by its result; never decline in advance because of the sandbox. If a tool call is refused or
+denied, do not try another route to the same effect."""
 
 
 def overrides():
@@ -142,7 +160,7 @@ class CodexClient:
                 thread = await rpc.request('thread/start', {
                     'model': self.model, 'modelProvider': 'openai', 'cwd': directory,
                     'ephemeral': True, 'sandbox': 'read-only', 'approvalPolicy': 'untrusted',
-                    'baseInstructions': system + '\nUse only the supplied ATRM tools. Native shell, files, apps and permissions are unavailable. Never substitute another route for a refused tool.',
+                    'baseInstructions': system + NATIVE_NOTE,
                     'dynamicTools': [{'type': 'function', 'name': t['name'], 'description': t['description'],
                                       'inputSchema': t['input_schema']} for t in tools],
                     'config': {'web_search': 'disabled'}, 'environments': []})

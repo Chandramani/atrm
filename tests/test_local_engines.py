@@ -201,6 +201,12 @@ async def test_codex_runs_with_its_own_tools_off_and_refuses_native_approval_req
     start = next(m for m in sent if m.get("method") == "thread/start")["params"]
     assert start["sandbox"] == "read-only" and start["environments"] == []
     assert {t["name"] for t in start["dynamicTools"]} >= {"read_file", "write_file"}
+    # Codex dispatches ATRM's tools through its code-mode host, so that stays on; its own exec,
+    # image and agent tools go off, and it is told its read-only sandbox does not bind ATRM's tools.
+    assert not any(a.startswith("features.code_mode_host=") for a in argv)
+    for name in ("unified_exec", "view_image", "collaboration_modes", "code_mode"):
+        assert f"features.{name}=false" in argv
+    assert "never decline in advance because of the sandbox" in start["baseInstructions"]
     refused = next(m for m in sent if m.get("id") == 800)
     assert "error" in refused  # a native command approval is never granted
 
