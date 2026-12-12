@@ -47,13 +47,16 @@ const ACTIONS: Record<Area, Action[]> = {
     { key: "reconcile", label: "Check provider outcome", description: "Read provider evidence for an uncertain create. No provider write, replay or automatic sign-in.", fields: [id] },
   ],
 };
-const COPY: Record<Area, [string, string]> = {
-  jobs: ["Your next opportunity", "A local job pipeline, with evidence behind every shortlist."],
-  memory: ["A little context goes a long way", "Review, correct and manage what ATRM carries between conversations."],
-  operations: ["Stay in control", "Pause admissions, inspect receipts and evaluate bounded runtime profiles."],
-  recovery: ["Pick up with confidence", "Inspect interrupted work, shared budgets and delegated job receipts."],
-  grants: ["You decide what happens", "Exact action payloads and versioned approvals. Uncertain outcomes stay visible."],
+const COPY: Record<Area, string> = {
+  jobs: "A local job pipeline, with evidence behind every shortlist. Nothing here sends an application.",
+  memory: "What ATRM carries between conversations. Add to it, correct it, or make it forget.",
+  operations: "Pause new work, run the offline checks, and try a different step limit before switching to it.",
+  recovery: "Tool calls that were interrupted before their result was seen, request budgets, and sub-agent jobs.",
+  grants: "Google actions ATRM has prepared. Read the exact payload, then approve or revoke that version.",
 };
+type Shown = "standing" | "fact" | "procedure" | "episode";
+const KIND_TABS: [Shown, string][] = [["standing", "Facts & procedures"], ["fact", "Facts"], ["procedure", "Procedures"], ["episode", "Task records"]];
+const when = (seconds?: number) => seconds ? new Date(seconds * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 
 function Receipt({ value }: { value: any }) {
   if (value == null) return <span className="atrm-muted">Not recorded</span>;
@@ -71,17 +74,20 @@ export function WorkspacePanel({ area, call, onChange }: { area: Area; call: Cal
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState("");
-  const load = async () => {
+  const [kind, setKind] = useState<Shown>("standing");
+  const [everything, setEverything] = useState(false);  // memory: replaced ones too; recovery: released calls too
+  const load = async (all = everything) => {
     setError("");
-    try { setData(await call(`/api/workspace/${area}`, "POST", { action: "status" })); setLoaded(true); }
+    try { setData(await call(`/api/workspace/${area}`, "POST", { action: "status", all })); setLoaded(true); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  useEffect(() => { let current = true; setLoaded(false); setData(null); setResult(null); setSelected(null); setError(""); setQuery("");
+  useEffect(() => { let current = true; setLoaded(false); setData(null); setResult(null); setSelected(null); setError(""); setQuery(""); setEverything(false); setKind("standing");
     call(`/api/workspace/${area}`, "POST", { action: "status" }).then(v => { if (current) { setData(v); setLoaded(true); } }).catch(e => { if (current) setError(String(e.message ?? e)); });
     return () => { current = false; };
   }, [area, call]);
   const choose = (a: Action, preset: Record<string, string | boolean> = {}) => {
     setSelected(a); setResult(null); setError("");
+    window.requestAnimationFrame(() => document.querySelector(".work-form")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     setValues(Object.fromEntries((a.fields ?? []).map(f => [f.key, preset[f.key] ?? (f.type === "checkbox" ? false : f.options?.[0] ?? (f.key === "max_steps" ? "20" : ""))])));
   };
   const execute = async (event: React.FormEvent) => {
@@ -98,24 +104,53 @@ export function WorkspacePanel({ area, call, onChange }: { area: Area; call: Cal
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
-  const records = area === "memory" ? data?.items : area === "grants" ? data?.actions : area === "jobs" ? data?.pipeline?.jobs : null;
+  const records = area === "memory" ? data?.items?.filter((m: any) => kind === "standing" ? m.kind !== "episode" : m.kind === kind) : area === "grants" ? data?.actions : area === "jobs" ? data?.pipeline?.jobs : null;
+  const tally = (k: Shown) => (data?.items ?? []).filter((m: any) => k === "standing" ? m.kind !== "episode" : m.kind === k).length;
+  const act = (key: string) => ACTIONS[area].find(a => a.key === key)!;
+  const toggleAll = () => { const next = !everything; setEverything(next); void load(next); };
   const shown = records?.filter((record: any) => JSON.stringify(record).toLowerCase().includes(query.toLowerCase()));
   return <div className="work-page" aria-busy={busy}>
-    <div className="work-heading"><span className="work-eyebrow">YOUR WORKSPACE / {area}</span><h1>{COPY[area][0]}</h1><p>{COPY[area][1]}</p></div>
+    <p className="work-lead">{COPY[area]}</p>
     {loaded && <div className="work-summary" role="status">
-      {area === "operations" ? <><strong>{data?.operations?.compatibility === "unsupported" ? "State needs inspection" : data?.operations?.paused ? "New work is paused" : "Ready for new work"}</strong><span>{data?.operations?.effective_max_steps ?? "Unknown"} steps per task · {data?.findings?.length ?? 0} findings to inspect</span></> : area === "recovery" ? <><strong>{data?.calls?.length ?? 0} unresolved calls</strong><span>{data?.budgets?.length ?? 0} budgets · {data?.children?.length ?? 0} delegated jobs</span></> : <><strong>{records?.length ?? 0} {area === "jobs" ? "jobs in your pipeline" : area === "memory" ? "active memories" : "recorded actions"}</strong><span>{area === "jobs" ? "Your decisions stay local. No applications are sent." : area === "grants" ? "Inspect the exact payload before approving a version." : "Corrections take effect on the next model request."}</span></>}
+      {area === "operations" ? <><strong>{data?.operations?.compatibility === "unsupported" ? "State needs inspection" : data?.operations?.paused ? "New work is paused" : "Ready for new work"}</strong><span>{data?.operations?.effective_max_steps ?? "Unknown"} steps per task · {data?.findings?.length ?? 0} findings to inspect</span></> : area === "recovery" ? <><strong>{data?.calls?.length ?? 0} unresolved calls</strong><span>{data?.budgets?.length ?? 0} budgets · {data?.children?.length ?? 0} delegated jobs</span></> : <><strong>{area === "memory" ? `${tally("standing")} remembered · ${tally("episode")} task records` : `${records?.length ?? 0} ${area === "jobs" ? "jobs in your pipeline" : "recorded actions"}`}</strong><span>{area === "jobs" ? "Your decisions stay local. No applications are sent." : area === "grants" ? "Inspect the exact payload before approving a version." : "Corrections take effect on the next model request."}</span></>}
     </div>}
-    <div className="work-toolbar"><div className="work-action-menu">{ACTIONS[area].map(a => <button key={a.key} disabled={busy} className={`work-action ${selected?.key === a.key ? "work-action-selected" : ""}`} onClick={() => choose(a)}>{a.label}</button>)}</div><button className="atrm-button" disabled={busy} onClick={load}>Refresh</button></div>
-    {error && <div className="work-error" role="alert">{error}<button className="atrm-link" onClick={load}>Try again</button></div>}
+    <div className="work-toolbar"><div className="work-action-menu">{ACTIONS[area].map(a => <button key={a.key} disabled={busy} className={`work-action ${selected?.key === a.key ? "work-action-selected" : ""}`} onClick={() => choose(a)}>{a.label}</button>)}</div><button className="atrm-button" disabled={busy} onClick={() => load()}>Refresh</button></div>
+    {error && <div className="work-error" role="alert">{error}<button className="atrm-link" onClick={() => load()}>Try again</button></div>}
     {selected && <form className="work-form" onSubmit={execute}><div className="work-form-head"><div><h2>{selected.label}</h2><p>{selected.description}</p></div><button type="button" className="atrm-link" disabled={busy} onClick={() => setSelected(null)}>Close</button></div>
       <div className="work-fields">{selected.fields?.map(f => <label key={f.key} className={f.type === "checkbox" ? "work-check" : ""}>{f.type === "checkbox" ? <><input type="checkbox" checked={values[f.key] === true} onChange={e => setValues({ ...values, [f.key]: e.target.checked })} />{f.label}</> : <><span>{f.label}{f.optional ? " (optional)" : ""}</span>{f.options ? <select value={String(values[f.key] ?? "")} onChange={e => setValues({ ...values, [f.key]: e.target.value })}>{f.options.map(o => <option key={o}>{o}</option>)}</select> : f.type === "textarea" ? <textarea required={!f.optional} value={String(values[f.key] ?? "")} onChange={e => setValues({ ...values, [f.key]: e.target.value })} /> : <input required={!f.optional} type={f.type ?? "text"} min={f.type === "number" ? 1 : undefined} step={f.type === "number" ? 1 : undefined} placeholder={f.placeholder} value={String(values[f.key] ?? "")} onChange={e => setValues({ ...values, [f.key]: e.target.value })} />}</>}</label>)}</div>
       <button className="work-primary" disabled={busy}>{busy ? "Working…" : selected.label}</button></form>}
     {result != null && <section className="work-result" aria-live="polite"><div className="work-section-head"><h2>Result</h2><button className="atrm-button" onClick={() => { const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = `${area}-receipt.json`; a.click(); URL.revokeObjectURL(url); }}>Save receipt</button></div><Receipt value={result} /></section>}
     {!loaded && !error && <p role="status" className="work-empty">Loading your workspace…</p>}
-    {loaded && <section className="work-overview"><div className="work-section-head"><h2>{area === "jobs" ? "Your pipeline" : area === "memory" ? "Active memories" : area === "grants" ? "Recorded actions" : "Current state"}</h2><span className="work-tag">Local to this machine</span></div>
+    {loaded && <section className="work-overview"><div className="work-section-head"><h2>{area === "jobs" ? "Your pipeline" : area === "memory" ? "Memory" : area === "grants" ? "Recorded actions" : area === "recovery" ? "Interrupted calls" : "Current state"}</h2><span className="work-tag">Local to this machine</span></div>
+      {area === "memory" && <div className="work-tabs"><div className="set-choice" role="radiogroup" aria-label="Kind of memory">{KIND_TABS.map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={kind === id} className={`set-choice-item ${kind === id ? "set-choice-on" : ""}`} onClick={() => setKind(id)}>{label} · {tally(id)}</button>)}</div><label className="work-check"><input type="checkbox" checked={everything} onChange={toggleAll} />Show replaced and forgotten</label></div>}
+      {area === "recovery" && <Recovery data={data} busy={busy} everything={everything} toggleAll={toggleAll} release={(c: any) => choose(act("resolve"), { session: c.session, id: c.call_id, binding: c.binding, run: c.run ?? "" })} retry={(j: any) => choose(act("retry-child"), { session: j.session ?? "", id: j.id ?? j.job_id ?? "" })} />}
       {records && records.length > 0 && <input className="work-filter" aria-label={`Search ${area}`} placeholder={`Search ${area === "jobs" ? "jobs, companies or stages" : area === "memory" ? "memories" : "actions"}…`} value={query} onChange={e => setQuery(e.target.value)} />}
-      {records ? records.length ? <><div className="work-grid">{shown.map((record: any) => <article className="work-item" key={record.id}><span className="work-tag">{record.kind ?? record.stage ?? record.state}</span><h3>{record.text || record.titles?.join(" · ") || record.operation || "Untitled job"}</h3>{record.companies && <p>{record.companies.join(" · ")}</p>}<div className="work-item-actions">{(area === "memory" ? ["correct", "forget"] : area === "jobs" ? ["mark"] : ["approve", "revoke", "reconcile"]).map(key => <button className="atrm-link" disabled={busy} key={key} onClick={() => choose(ACTIONS[area].find(a => a.key === key)!, { id: record.id, text: record.text ?? "", version: String(record.grant?.version ?? "") })}>{ACTIONS[area].find(a => a.key === key)!.label}</button>)}</div><details><summary>Details & provenance</summary><Receipt value={record} /></details></article>)}</div>{shown.length === 0 && <p className="work-empty">No matching records. Try another search.</p>}</> : <div className="work-empty"><span className="work-empty-mark">◇</span><h3>{area === "jobs" ? "Your pipeline starts here" : area === "memory" ? "A clean slate" : "No actions recorded"}</h3><p>{area === "jobs" ? "Set your profile, then import jobs or preview a source collection plan." : area === "memory" ? "Save a preference or fact you want ATRM to remember." : "Prepared Google actions and their approval versions will appear here."}</p></div> : <Receipt value={data} />}
+      {records ? records.length ? <><div className="work-grid">{shown.map((record: any) => <article className={`work-item ${record.status && record.status !== "active" ? "work-item-old" : ""}`} key={record.id}><span className="work-tag">{record.kind ?? record.stage ?? record.state}</span>{record.key ? <span className="work-tag">{record.key}</span> : null}{record.status && record.status !== "active" ? <span className="work-tag">{record.status}</span> : null}<h3>{record.text || record.titles?.join(" · ") || record.operation || "Untitled job"}</h3>{record.companies && <p>{record.companies.join(" · ")}</p>}<div className="work-item-actions">{(area === "memory" ? (record.status && record.status !== "active" ? [] : ["correct", "forget"]) : area === "jobs" ? ["mark"] : ["approve", "revoke", "reconcile"]).map(key => <button className="atrm-link" disabled={busy} key={key} onClick={() => choose(ACTIONS[area].find(a => a.key === key)!, { id: record.id, text: record.text ?? "", version: String(record.grant?.version ?? "") })}>{ACTIONS[area].find(a => a.key === key)!.label}</button>)}</div><details><summary>Details & provenance</summary><Receipt value={record} /></details></article>)}</div>{shown.length === 0 && <p className="work-empty">No matching records. Try another search.</p>}</> : <div className="work-empty"><span className="work-empty-mark">◇</span><h3>{area === "jobs" ? "Your pipeline starts here" : area === "memory" ? (kind === "episode" ? "No task records yet" : "Nothing remembered yet") : "No actions recorded"}</h3><p>{area === "jobs" ? "Set your profile, then import jobs or preview a source collection plan." : area === "memory" ? (kind === "episode" ? "Each finished task leaves a one-line record here." : "Save a preference or fact you want ATRM to remember.") : "Prepared Google actions and their approval versions will appear here."}</p>{area === "memory" && kind !== "episode" ? <button className="work-primary" onClick={() => choose(act("remember"), { kind: kind === "procedure" ? "procedure" : "fact" })}>Add a memory</button> : null}</div> : area === "recovery" ? null : <Receipt value={data} />}
       {area === "jobs" && <details><summary>Career profile & source history</summary><Receipt value={{ profile: data?.profile, sources: data?.pipeline?.source_history }} /></details>}
     </section>}
   </div>;
+}
+
+// Interrupted calls with a button each, so no id or hash has to be copied by hand.
+function Recovery({ data, busy, everything, toggleAll, release, retry }: { data: any; busy: boolean; everything: boolean; toggleAll: () => void; release: (call: any) => void; retry: (job: any) => void }) {
+  const calls: any[] = data?.calls ?? [], budgets: any[] = data?.budgets ?? [], children: any[] = data?.children ?? [];
+  return <>
+    <label className="work-check work-check-row"><input type="checkbox" checked={everything} onChange={toggleAll} />Show calls already released</label>
+    {calls.length ? <div className="work-list">{calls.map(c => <article className="work-item" key={`${c.run}-${c.call_id}`}>
+      <span className={`work-tag ${c.side_effect && !c.resolution ? "work-tag-warn" : ""}`}>{c.side_effect ? "changes or sends" : "read-only"}</span>{c.resolution ? <span className="work-tag">{c.resolution}</span> : null}
+      <h3><code>{c.tool}</code> · outcome unknown</h3>
+      <p>Session {c.session} · started {when(c.created)}{c.side_effect && !c.resolution ? ". It blocks further changes in that session until you check whether it took effect." : ""}</p>
+      {!c.resolution ? <div className="work-item-actions"><button className="atrm-link" disabled={busy} onClick={() => release(c)}>Release after checking…</button></div> : null}
+      <details><summary>Details</summary><Receipt value={c} /></details>
+    </article>)}</div> : <div className="work-empty"><span className="work-empty-mark">✓</span><h3>Nothing was interrupted</h3><p>A tool call that stops before its result is seen is listed here, so you can check whether it took effect.</p></div>}
+    <div className="work-section-head work-sub"><h2>Sub-agent jobs</h2><span className="work-tag">{children.length}</span></div>
+    {children.length ? <div className="work-list">{children.map((j, i) => <article className="work-item" key={j.id ?? j.job_id ?? i}>
+      <span className="work-tag">{j.state ?? j.status ?? "recorded"}</span>
+      <h3>{j.task ?? j.label ?? j.id ?? j.job_id}</h3>
+      <div className="work-item-actions"><button className="atrm-link" disabled={busy} onClick={() => retry(j)}>Retry…</button></div>
+      <details><summary>Receipt</summary><Receipt value={j} /></details>
+    </article>)}</div> : <p className="atrm-muted">No sub-agent job has been recorded.</p>}
+    <div className="work-section-head work-sub"><h2>Request budgets</h2><span className="work-tag">{budgets.length}</span></div>
+    {budgets.length ? <Receipt value={budgets} /> : <p className="atrm-muted">No request budget has been used. Budgets are set under Settings → Limits & safeguards.</p>}
+  </>;
 }

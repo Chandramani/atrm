@@ -61,6 +61,7 @@ APIs; they do not construct shell commands or delegate host approvals to the mod
   Live source requests require the explicit checkbox. No application or outreach is sent.
 - **Memory:** inspect active records and provenance, add facts/procedures/episodes,
   correct or forget a record, and inspect topic history. Fact expiry is optional.
+  Task records are on their own tab, and replaced or forgotten records can be shown.
 - **Action approvals:** inspect exact recorded payloads and grant versions, approve or
   revoke that version, and reconcile uncertain creates through provider reads only.
   A grant does not execute the write; revocation cannot undo an admitted effect.
@@ -71,10 +72,29 @@ APIs; they do not construct shell commands or delegate host approvals to the mod
 - **Runtime controls:** inspect diagnostics, pause/resume new admissions, run offline
   contracts, and prepare/evaluate/review/activate/rollback bounded step profiles.
   A passing scripted contract set is not evidence of live-model quality.
-- **Settings:** manage model access, memory, generated views, revision requirements,
-  exact Google grants and request budgets. Settings preserve comments and refresh idle
-  sessions. Finish and reopen busy sessions to adopt changes. A request budget is a
-  local guard, not a provider-enforced billing limit.
+- **Activity:** the record of every action that could change or send something, with
+  its arguments and decision. Filter by what ran and what did not, and search it.
+- **Settings:** one page with tabs.
+  - *Engine & model:* Claude Code, Codex or a provider API key, and the model.
+  - *Limits & safeguards:* steps per task, reply length, when history is summarised,
+    memory, web research, sub-agents, generated views, revision requirements, exact
+    Google grants and request budgets. The approval rules (`auto_approve_tools`,
+    `allow_after_untrusted` and the outside-content settings) are shown but can only be
+    changed in `atrm.toml`, so nothing the page loads can loosen them.
+  - *Setup check:* the checks `atrm doctor` runs, with a button for the one small
+    model call that `--live` makes.
+  - *This session:* the conversation's session, connected servers, and each tool with
+    whether it asks first.
+  Settings preserve comments and refresh idle sessions. A busy conversation adopts
+  them when its task finishes. A request budget is a local guard, not a
+  provider-enforced billing limit.
+
+The **⋯** menu in the header belongs to the open conversation. *What is sent to the
+model* is `atrm context` for the next message: the system prompt's sections, the tools
+offered and the size of the history, without calling the model. *Summarise this
+conversation* is `--compact`: the history is replaced by a summary and the full
+transcript stays on disk. The sidebar flags interrupted calls waiting under Recovery,
+and the header says when new work is paused.
 
 Receipts can be downloaded explicitly as JSON. Errors, unknown outcomes, missing
 accounting and unsupported states remain visible; a completed HTTP request is not

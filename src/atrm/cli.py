@@ -505,16 +505,16 @@ async def logout(args):
     return 0
 
 
-async def doctor(args):
-    config, base = load_config(args.config)
-    problems = 0
+async def checkup(config, base, config_name, live=False):
+    """Each part of the setup, checked: rows of {label, state, text} with state ok, fail or skip.
+
+    The `doctor` command prints them and the web interface's setup check shows them."""
+    rows = []
 
     def report(label, ok, text):
-        nonlocal problems
-        problems += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} {label:<10} {text}")
+        rows.append({"label": label, "state": "ok" if ok else "fail", "text": text})
 
-    report("config", True, str(base / Path(args.config).name))
+    report("config", True, str(base / config_name))
     if config.get("engine", "api") != "api":
         from .local_engines import status
         engine = await status(config["engine"], config)
@@ -552,7 +552,7 @@ async def doctor(args):
                 tools = connections.connected[name]
                 free = sum(not registry.tools[t].requires_approval or t in registry.auto_approve for t in tools)
                 report(f"mcp {name}", True, f"{len(tools)} tools, {free} run without asking")
-    if args.live and has_key:
+    if live and has_key:
         started = time.monotonic()
         try:
             async with model_client(config, max_retries=1) as client:
@@ -564,11 +564,24 @@ async def doctor(args):
                                         f"{time.monotonic() - started:.1f}s")
         except MODEL_ERRORS as error:
             report("model", False, f"{config['model']}: {explain(error)}")
-    elif args.live:
-        print(f"skip model      {config['model']} (not tried: there is no key to call it with)")
+    elif live:
+        rows.append({"label": "model", "state": "skip",
+                     "text": f"{config['model']} (not tried: there is no key to call it with)"})
     else:
-        print(f"skip model      {config['model']} (add --live to make one small call)")
-    return 1 if problems else 0
+        rows.append({"label": "model", "state": "skip",
+                     "text": f"{config['model']} (add --live to make one small call)"})
+    return rows
+
+
+async def doctor(args):
+    config, base = load_config(args.config)
+    rows = await checkup(config, base, Path(args.config).name, args.live)
+    for row in rows:
+        if row["state"] == "skip":
+            print(f"skip {row['label']}      {row['text']}")
+        else:
+            print(f"{'ok  ' if row['state'] == 'ok' else 'FAIL'} {row['label']:<10} {row['text']}")
+    return 1 if any(row["state"] == "fail" for row in rows) else 0
 
 
 def explain(error):
@@ -628,20 +641,30 @@ def memory_command(args, base):
         raise UserError(str(exc)) from None
 
 
-def show_context(agent, task, skill, registry):
-    """What would be sent for this task, without calling the model."""
+def context_report(agent, task, skill, registry):
+    """What would be sent for this task, without calling the model, as data."""
     text = agent.system(skill)
     registry.scope = agent.skills[skill].get("tools") if skill else None  # a skill limits the tools, as in a run
     definitions = agent.tools_for(task, skill)
-    print("System prompt sections:")
-    for row in agent.report:
-        print(f"  {row['status']:<9}{row['tokens']:>6,}  {row['section']}")
     tool_tokens = sum(len(json.dumps(d)) for d in definitions) // 4
-    print(f"Tools: {len(definitions)} of {len(registry.tools)} offered, about {tool_tokens:,} tokens")
-    left_out = sorted(set(registry.tools) - {t.name for t in agent.offered})
-    if left_out:
-        print("  not offered for this task: " + ", ".join(left_out))
-    print(f"Total before the conversation: about {len(text) // 4 + tool_tokens:,} tokens")
+    return {"sections": [{"status": row["status"], "tokens": row["tokens"], "section": row["section"]}
+                         for row in agent.report],
+            "tools_offered": len(definitions), "tools_total": len(registry.tools), "tool_tokens": tool_tokens,
+            "offered": sorted(t.name for t in agent.offered),
+            "not_offered": sorted(set(registry.tools) - {t.name for t in agent.offered}),
+            "total_tokens": len(text) // 4 + tool_tokens}
+
+
+def show_context(agent, task, skill, registry):
+    """What would be sent for this task, without calling the model."""
+    report = context_report(agent, task, skill, registry)
+    print("System prompt sections:")
+    for row in report["sections"]:
+        print(f"  {row['status']:<9}{row['tokens']:>6,}  {row['section']}")
+    print(f"Tools: {report['tools_offered']} of {report['tools_total']} offered, about {report['tool_tokens']:,} tokens")
+    if report["not_offered"]:
+        print("  not offered for this task: " + ", ".join(report["not_offered"]))
+    print(f"Total before the conversation: about {report['total_tokens']:,} tokens")
     return 0
 
 
@@ -713,6 +736,17 @@ class Live:
         save_session(name, history, tainted=self.taint.source)
         self.note(f"History summarised to save space. The full transcript is in {name.name}.")
 
+    async def summarise(self, usage=None, budget=None):
+        """Replace the history with a summary of it, keeping the full transcript beside the session."""
+        before = len(self.messages)
+        self.archive(self.messages)
+        self.messages = await compact(self.client, self.config["model"], self.messages,
+                                      self.scratchpad.notes(), usage=usage if usage is not None else Usage(),
+                                      budget=budget)
+        self.context_tokens = 0
+        self.save()
+        return before, len(self.messages)
+
     async def ask(self, task, skill=None, compact_first=False, *, completion=None):
         """Run one task in this session: summarise first if the history is long, save after every
         step, and leave a one-line record of the run in memory."""
@@ -721,11 +755,7 @@ class Live:
         budgets = getattr(self.agent, "budgets", None)
         budget = self.budget = budgets.open() if budgets is not None else None
         if self.messages and (compact_first or self.context_tokens > self.compact_at):
-            self.archive(self.messages)
-            self.messages = await compact(self.client, self.config["model"], self.messages,
-                                          self.scratchpad.notes(), usage=spent, budget=budget)
-            self.context_tokens = 0
-            self.save()
+            await self.summarise(spent, budget)
         steps = []
 
         def keep(history, usage):
