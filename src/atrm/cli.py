@@ -549,12 +549,21 @@ def explain(error):
     return str(error)
 
 
-def memory_command(args, base):
+def _memory_command(args, base):
     store = MemoryStore(state_dir(base) / "memory.jsonl")
     if args.action == "add":
         if not args.text:
             raise UserError("Give the text to remember: atrm memory add \"...\"")
-        action, item = store.remember(args.kind, args.text, args.key, "command line")
+        action, item = store.remember(args.kind, args.text, args.key, "command line",
+                                      expires_at=getattr(args, "expires", None))
+        print(f"{action}: {item['id']}  {item['text']}")
+    elif args.action == "show":
+        found = [m for m in store.items if args.text in (m['id'], m.get('key'))]
+        print(json.dumps([dict(m, status=store.status(m)) for m in found], indent=2))
+    elif args.action == "correct":
+        if not args.text or not args.replacement:
+            raise UserError('Give a memory id and replacement text')
+        action, item = store.correct(args.text, args.replacement, expires_at=getattr(args, 'expires', None))
         print(f"{action}: {item['id']}  {item['text']}")
     elif args.action == "forget":
         if not args.text:
@@ -564,7 +573,8 @@ def memory_command(args, base):
         shown = store.items if args.all else store.active()
         shown = [m for m in shown if args.all or m["kind"] != "episode" or args.episodes]
         for item in shown:
-            state = "" if item["superseded_by"] is None else "  (replaced)"
+            status = store.status(item)
+            state = "" if status == "active" else f"  ({status})"
             key = f" [{item['key']}]" if item["key"] else ""
             print(f"{item['id']}  {item['kind']:<9}{key} {item['text']}{state}")
         hidden = len(store.active("episode")) if not (args.all or args.episodes) else 0
@@ -573,6 +583,13 @@ def memory_command(args, base):
         if hidden:
             print(f"({hidden} session records not shown; add --episodes)")
     return 0
+
+
+def memory_command(args, base):
+    try:
+        return _memory_command(args, base)
+    except ValueError as exc:
+        raise UserError(str(exc)) from None
 
 
 def show_context(agent, task, skill, registry):
@@ -784,7 +801,7 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
     store = None
     if config.get("memory", True):
         store = MemoryStore(state_dir(base) / "memory.jsonl")
-        memory_tools(registry, store, name)
+        memory_tools(registry, store, name, observe_sources=True)
 
     google, google_note, google_services = None, "", []
     if "google" in config:
@@ -849,7 +866,7 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
             agent = Agent(
                 client, config["model"], registry, skills, config.get("max_steps", 20),
                 config.get("max_tokens", 16000), context, trace,
-                memory=store.standing() if store else (), memory_budget=config.get("memory_budget_tokens", 1500),
+                memory=store.standing if store else (), memory_budget=config.get("memory_budget_tokens", 1500),
                 scratchpad=scratchpad, offload_chars=config.get("offload_chars", 8000), compact_at=compact_at,
                 max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=live.archive,
                 quarantine=quarantine, reader_model=helper_model(config, config.get("subagent_model")),
@@ -1145,8 +1162,10 @@ def main(argv=None):
     check.add_argument("--live", action="store_true", help="also make one small call to the model")
     sub.add_parser("skills", help="List available skills")
     memory = sub.add_parser("memory", help="See, add to or remove from long-term memory")
-    memory.add_argument("action", nargs="?", default="list", choices=["list", "add", "forget"])
+    memory.add_argument("action", nargs="?", default="list", choices=["list", "add", "forget", "show", "correct"])
     memory.add_argument("text", nargs="?", help="the text to add, or the id to forget")
+    memory.add_argument("replacement", nargs="?", help="replacement text for correct")
+    memory.add_argument("--expires", help="optional fact expiry, ISO timestamp with timezone")
     memory.add_argument("--kind", default="fact", choices=KINDS)
     memory.add_argument("--key", help="a short name; a later memory with the same key replaces this one")
     memory.add_argument("--episodes", action="store_true", help="include the records of past runs")
