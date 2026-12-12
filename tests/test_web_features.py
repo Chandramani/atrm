@@ -95,3 +95,45 @@ async def test_runtime_settings_are_allowlisted_validated_and_preserve_comments(
         assert result.status_code == 200 and result.json()['max_steps'] == 5
         assert '# retained comment' in config_path.read_text()
         assert (await client.get('/api/runtime-settings')).json()['require_local_revisions'] is True
+
+
+async def test_runtime_settings_cover_limits_but_never_approval_rules(tmp_path):
+    config_path = tmp_path / 'atrm.toml'
+    config_path.write_text('model = "unused"\nauto_approve_tools = ["append_file"]\n')
+    app = create_app({'model': 'unused', 'auto_approve_tools': ['append_file']}, tmp_path, token='host-token', config_path=config_path)
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url='http://localhost', headers={'x-atrm-token': 'host-token'}) as client:
+        shown = (await client.get('/api/runtime-settings')).json()
+        assert shown['approval_rules']['auto_approve_tools'] == ['append_file'] and shown['compact_at_tokens'] == 150000
+        for refused in ({'allow_after_untrusted': ['write_file']}, {'quarantine_outside_content': 'off'}, {'max_tools': 0}, {'subagents': 'yes'}):
+            assert (await client.post('/api/runtime-settings', json=refused)).status_code == 400
+        # What the page read comes back with what it changed; the rules it was shown are ignored, not written.
+        saved = await client.post('/api/runtime-settings', json={**shown, 'max_tools': 12, 'subagents': False, 'subagent_model': 'small',
+                                                                  'approval_rules': {'auto_approve_tools': ['write_file']}})
+        assert saved.status_code == 200 and saved.json()['max_tools'] == 12
+        text = config_path.read_text()
+        assert 'max_tools = 12' in text and 'subagents = false' in text and 'subagent_model = "small"' in text
+        assert 'auto_approve_tools = ["append_file"]' in text and 'write_file' not in text and 'compact_at_tokens' not in text
+        cleared = await client.post('/api/runtime-settings', json={'subagent_model': ''})
+        assert cleared.status_code == 200 and 'subagent_model' not in config_path.read_text()
+
+
+async def test_setup_check_actions_and_memory_history_for_the_page(tmp_path):
+    config_path = tmp_path / 'atrm.toml'
+    config_path.write_text('model = "unused"\n')
+    app = create_app({'model': 'unused'}, tmp_path, token='host-token', config_path=config_path)
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url='http://localhost') as client:
+        assert (await client.post('/api/doctor', json={})).status_code == 403
+        assert (await client.get('/api/actions')).status_code == 403
+        client.headers['x-atrm-token'] = 'host-token'
+        checks = (await client.post('/api/doctor', json={})).json()
+        labels = {row['label']: row for row in checks['checks']}
+        assert labels['config']['state'] == 'ok' and labels['model']['state'] == 'skip' and 'key' in labels
+        assert (await client.get('/api/actions', params={'count': 'many'})).json() == {'actions': []}
+        info = (await client.get('/api/info')).json()
+        assert info['attention'] == {'unresolved_calls': 0, 'paused': False}
+        first = (await client.post('/api/workspace/memory', json={'action': 'remember', 'kind': 'fact', 'text': 'Old', 'key': 'k'})).json()['items'][0]
+        await client.post('/api/workspace/memory', json={'action': 'correct', 'id': first['id'], 'text': 'New'})
+        everything = (await client.post('/api/workspace/memory', json={'action': 'status', 'all': True})).json()['items']
+        assert len(everything) == 2 and sorted(item['status'] != 'active' for item in everything) == [False, True]
+        assert (await client.post('/api/workspace/operations', json={'action': 'inspect'})).status_code == 200
+        assert (await client.post('/api/conversations/none/compact', json={})).status_code == 400

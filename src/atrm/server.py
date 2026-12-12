@@ -579,6 +579,20 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             save_labels()
         return cors(JSONResponse({"removed": removed}), request)
 
+    def attention():
+        """What the sidebar flags: interrupted calls waiting to be checked, and paused admissions."""
+        found = {"unresolved_calls": 0, "paused": False}
+        try:
+            if (state_dir(base) / "run-journal.sqlite").exists():
+                found["unresolved_calls"] = len(cli.open_journal(base, "", lock=False).status())
+            if (state_dir(base) / "operations.json").exists():
+                from .local_ops import LocalOperations
+                ops = LocalOperations(state_dir(base) / "operations.json", config.get("max_steps", 20))
+                found["paused"] = bool(ops.inspect().get("paused"))
+        except Exception:  # noqa: BLE001 - a flag in the sidebar must never break the page
+            pass
+        return found
+
     async def info(request):
         """What the details drawer shows about the setup: tools, skills, memory and recent actions."""
         if request.method == "OPTIONS":
@@ -601,6 +615,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                            "failed": dict(connections.failed) if connections else {}}
         data["connections"] = listed(thread)
         data["google_status"] = google_status()
+        data["attention"] = attention()
         return cors(JSONResponse(data), request)
 
     async def workspace_feature(request):
@@ -625,6 +640,88 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             return cors(JSONResponse(result), request)
         except (ValueError, LookupError, OSError, GoogleError, OperationsError, cli.UserError) as error:
             return cors(JSONResponse({"error": str(error)}, status_code=400), request)
+
+    async def body_of(request):
+        raw = await request.body()
+        if len(raw) > 100000:
+            raise cli.UserError("Request exceeds 100 KB")
+        body = json.loads(raw or b"{}")
+        if not isinstance(body, dict):
+            raise cli.UserError("Expected an object")
+        return body
+
+    def checked(handler):
+        """A JSON endpoint for the page: its token is required, and a mistake is a 400 with the reason."""
+        async def wrapped(request):
+            if request.method == "OPTIONS":
+                return cors(Response(status_code=204), request)
+            if not allowed(request):
+                return JSONResponse({"error": "forbidden"}, status_code=403)
+            try:
+                return cors(JSONResponse(await handler(request)), request)
+            except (ValueError, LookupError, cli.UserError, RuntimeError) as error:
+                return cors(JSONResponse({"error": str(error) or type(error).__name__}, status_code=400), request)
+            except cli.MODEL_ERRORS as error:
+                return cors(JSONResponse({"error": cli.explain(error)}, status_code=400), request)
+        return wrapped
+
+    @checked
+    async def doctor(request):
+        """The setup check, as `atrm doctor` runs it. `live` also makes one small model call."""
+        body = await body_of(request)
+        rows = await cli.checkup(config, base, config_path.name if config_path else "atrm.toml",
+                                 live=body.get("live") is True)
+        return {"checks": rows, "problems": sum(row["state"] == "fail" for row in rows)}
+
+    @checked
+    async def context(request):
+        """What would be sent for a message in this conversation, without calling the model."""
+        body = await body_of(request)
+        task = body.get("task") if isinstance(body.get("task"), str) else ""
+        thread = await thread_for(request.query_params.get("thread") or "preview")
+        if thread.busy():
+            raise cli.UserError("ATRM is working in this conversation. Preview it when the task has finished.")
+        live = thread.live
+        skill = body.get("skill") or None
+        if skill and skill not in live.skills:
+            raise cli.UserError(f"Unknown skill: {skill}.")
+        scope = live.registry.scope
+        try:
+            report = cli.context_report(live.agent, task or "(no message yet)", skill, live.registry)
+        finally:
+            live.registry.scope = scope
+        return {**report, "history_tokens": live.context_tokens, "history_messages": len(live.messages),
+                "compact_at": live.compact_at}
+
+    @checked
+    async def compact(request):
+        """Summarise this conversation's history to save space. The full transcript is kept on disk."""
+        thread = threads.get(request.path_params["thread"])
+        if thread is None:
+            if not session_file(request.path_params["thread"]).exists():
+                raise cli.UserError("This conversation has no history to summarise yet.")
+            thread = await thread_for(request.path_params["thread"])
+        if thread.busy():
+            raise cli.UserError("ATRM is working in this conversation. Summarise it when the task has finished.")
+        live = await thread.open()
+        if len(live.messages) < 4:
+            raise cli.UserError("This conversation is too short to need a summary.")
+        label = labels.setdefault(thread.name[3:], {})
+        if not label.get("title"):  # the list names a conversation by its first message, which the summary replaces
+            label["title"] = title_of(live.messages)
+            save_labels()
+        thread.task = asyncio.create_task(live.summarise())  # counts as busy, so no message starts meanwhile
+        before, after = await thread.task
+        return {"before": before, "after": after}
+
+    @checked
+    async def actions(request):
+        """The record of actions that changed or sent something, newest first."""
+        try:
+            count = min(max(int(request.query_params.get("count", "100")), 1), 1000)
+        except ValueError:
+            count = 100
+        return {"actions": ActionLog(state_dir(base) / "actions.log").recent(count)[::-1]}
 
     # ------------------------------------------------------------ MCP connections
 
@@ -676,22 +773,42 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
 
         defaults = {"max_steps": 20, "max_tokens": 16000, "memory": True,
                     "present_results": True, "require_local_revisions": False}
+        # More that the page may change. None of these decides what runs without asking.
+        numbers = {"compact_at_tokens": (150000, 1000, 2000000), "memory_budget_tokens": (1500, 0, 100000),
+                   "offload_chars": (8000, 500, 1000000), "max_tools": (40, 1, 500),
+                   "web_research_max_searches": (3, 1, 20), "subagent_max_steps": (10, 1, 100),
+                   "max_subagents": (8, 1, 50)}
+        switches = {"record_episodes": True, "web_research": True, "subagents": True}
+        extra = {**{key: value[0] for key, value in numbers.items()}, **switches}
+        # The rules for approvals and outside content are shown, and changed only in the settings file.
+        fixed = {"auto_approve_tools": [], "allow_after_untrusted": [], "max_actions_after_untrusted": 0,
+                 "untrusted_paths": [], "quarantine_outside_content": "auto", "egress_max_chars": 300}
         def snapshot():
-            return {**{key: config.get(key, value) for key, value in defaults.items()},
+            return {**{key: config.get(key, value) for key, value in {**defaults, **extra}.items()},
+                    "subagent_model": config.get("subagent_model") or "",
                     "require_action_grants": config.get("google", {}).get("require_action_grants", False),
-                    "budget": config.get("budget", {})}
+                    "budget": config.get("budget", {}),
+                    "approval_rules": {key: config.get(key, value) for key, value in fixed.items()},
+                    "settings_file": str(config_path) if config_path else ""}
         if request.method == "GET":
             return JSONResponse(snapshot())
         body = await request.json()
-        if not isinstance(body, dict) or set(body) - {*defaults, "require_action_grants", "budget"}:
+        if isinstance(body, dict):
+            body = {key: value for key, value in body.items() if key not in ("approval_rules", "settings_file")}
+        if not isinstance(body, dict) or set(body) - {*defaults, *extra, "subagent_model", "require_action_grants", "budget"}:
             raise settings.SettingsError("Unsupported runtime setting")
         values = {**snapshot(), **body}
         for key, high in (("max_steps", 100), ("max_tokens", 200000)):
             if type(values[key]) is not int or not 1 <= values[key] <= high:
                 raise settings.SettingsError(f"{key} must be a whole number from 1 to {high}")
-        for key in ("memory", "present_results", "require_local_revisions", "require_action_grants"):
+        for key, (_, low, high) in numbers.items():
+            if type(values[key]) is not int or not low <= values[key] <= high:
+                raise settings.SettingsError(f"{key} must be a whole number from {low:,} to {high:,}")
+        for key in ("memory", "present_results", "require_local_revisions", "require_action_grants", *switches):
             if type(values[key]) is not bool:
                 raise settings.SettingsError(f"{key} must be a boolean")
+        if not isinstance(values["subagent_model"], str) or len(values["subagent_model"]) > 200:
+            raise settings.SettingsError("subagent_model must be a model name, or empty to use the main model")
         if not isinstance(values["budget"], dict):
             raise settings.SettingsError("Request budget must be an object")
         try:
@@ -705,6 +822,13 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         document = tomlkit.parse(config_path.read_text())
         for key in defaults:
             document[key] = values[key]
+        for key, default in extra.items():  # written only once it is set, so the file stays short
+            if key in document or values[key] != default:
+                document[key] = values[key]
+        if values["subagent_model"].strip():
+            document["subagent_model"] = values["subagent_model"].strip()
+        elif "subagent_model" in document:
+            del document["subagent_model"]
         document["budget"] = values["budget"]
         if "google" in document:
             document["google"]["require_action_grants"] = values["require_action_grants"]
@@ -947,9 +1071,13 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                             Route("/agent/connect", connect, methods=["POST", "OPTIONS"]),
                             Route("/api/conversations", conversations, methods=["GET", "OPTIONS"]),
                             Route("/api/conversations/{thread}/stop", stop, methods=["POST", "OPTIONS"]),
+                            Route("/api/conversations/{thread}/compact", compact, methods=["POST", "OPTIONS"]),
                             Route("/api/conversations/{thread}", forget, methods=["DELETE", "PATCH", "OPTIONS"]),
                             Route("/api/workspace/{area}", workspace_feature, methods=["POST", "OPTIONS"]),
                             Route("/api/info", info, methods=["GET", "OPTIONS"]),
+                            Route("/api/doctor", doctor, methods=["POST", "OPTIONS"]),
+                            Route("/api/context", context, methods=["POST", "OPTIONS"]),
+                            Route("/api/actions", actions, methods=["GET", "OPTIONS"]),
                             Route("/api/runtime-settings", runtime_settings, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/model", model, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/skills", skill_set, methods=["GET", "POST", "OPTIONS"]),

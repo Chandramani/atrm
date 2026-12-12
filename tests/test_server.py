@@ -423,3 +423,25 @@ async def test_stop_also_ends_a_task_that_is_waiting_for_an_approval(project, mo
         assert not (project / "workspace/a.md").exists() and model.messages.create.await_count == 1
         again = await run(client, "t", "hello", run_id="r2")                                       # no approval is left hanging
         assert kinds(again)[-1] == "RUN_FINISHED" and [e["delta"] for e in again if e["type"] == "TEXT_MESSAGE_CONTENT"] == ["ok"]
+
+
+async def test_the_page_can_preview_what_is_sent_and_summarise_a_conversation(project, monkeypatch):  # noqa: F811
+    model = fake_client(response([text("One.")]), response([text("Two.")]),
+                        response([text("They asked two things and got two answers.")]))
+    app = app_for(project, monkeypatch, model)
+    async with http(app) as client:
+        assert (await client.post("/api/conversations/t/compact", json={})).status_code == 400  # nothing saved yet
+        await run(client, "t", "First question?")
+        await run(client, "t", "Second question?", run_id="r2")
+        shown = (await client.post("/api/context", params={"thread": "t"}, json={"task": "Find the renewal"})).json()
+        assert shown["history_messages"] == 4 and shown["tools_offered"] >= 1 and shown["total_tokens"] > 0
+        assert {row["section"] for row in shown["sections"]} >= {"Instructions"} and "search_files" in shown["offered"]
+        assert (await client.post("/api/context", params={"thread": "t"}, json={"skill": "nope"})).status_code == 400
+        done = await client.post("/api/conversations/t/compact", json={})
+        assert done.status_code == 200 and done.json()["before"] == 4
+        from atrm.paths import state_dir
+        saved = (state_dir(project) / "sessions" / "ui-t.json").read_text()
+        listed = (await client.get("/api/conversations")).json()["conversations"]
+        assert listed[0]["title"] == "First question?"  # the name survives the summary that replaced the first message
+        assert "Summary of our earlier conversation" in saved
+        assert len(list((state_dir(project) / "sessions").glob("ui-t.*.json"))) == 1  # the full transcript is kept

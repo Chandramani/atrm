@@ -12,9 +12,11 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
 import { type Connection, Connections } from "./connections";
 import { Google, type GoogleStatus } from "./google";
-import { Model, type ModelStatus } from "./model";
+import { type ModelStatus } from "./model";
 import { type Skill, Skills } from "./skills";
-import { RuntimeSettings } from "./runtime-settings";
+import { Activity } from "./activity";
+import { ContextPreview } from "./context";
+import { SettingsPage, type SettingsTab } from "./settings";
 import { WorkspacePanel } from "./workspace";
 import { applyTheme } from "./theme";
 
@@ -82,7 +84,7 @@ type Info = {
   skills?: { name: string; description: string }[];
   tools?: { name: string; asks: boolean; outside: boolean; sends: boolean }[];
   memory?: { id: string; kind: string; text: string }[];
-  actions?: { time: string; session: string; tool: string; decision: string; after_outside_content: string | null; warnings: string[] }[];
+  attention?: { unresolved_calls: number; paused: boolean };
   mcp?: { connected: string[]; failed: Record<string, string> };
   connections?: Connection[];
   google_status?: GoogleStatus;
@@ -119,6 +121,11 @@ const PATHS: Record<string, ReactNode> = {
   brief: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /></>,
   file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h6" /></>,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
+  dots: <><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></>,
+  chevron: <path d="m9 6 6 6-6 6" />,
+  shield: <path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" />,
+  life: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3.5" /><path d="m5.6 5.6 3.9 3.9M14.5 14.5l3.9 3.9M18.4 5.6l-3.9 3.9M9.5 14.5l-3.9 3.9" /></>,
+  sliders: <path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5" />,
   calendar: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4" /></>,
 };
 function Icon({ name, size = 16 }: { name: string; size?: number }) {
@@ -184,7 +191,20 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   const [dark, toggleTheme] = useTheme();
   const thread = encodeURIComponent(threadId);
   const scopedCall = useCallback((path: string, method?: string, body?: unknown) => call(path + (path.includes("?") ? "&" : "?") + `thread=${thread}`, method, body), [thread]);
-  const featureView = view && ["jobs", "memory", "operations", "recovery", "grants"].includes(view);
+  const featureView = view && PAGES.includes(view);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("model");
+  const [preview, setPreview] = useState(false);
+  const [more, setMore] = useState(false);
+  const [toast, setToast] = useState("");
+  const [epoch, setEpoch] = useState(0);  // bumped to load the conversation again from the server
+  useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(""), 6000); return () => window.clearTimeout(t); }, [toast]);
+  const openSettings = (tab: SettingsTab) => { setSettingsTab(tab); setView("settings"); };
+  // Replace this conversation's history with a summary of it. The full transcript stays on disk.
+  const summarise = async () => {
+    const result = await call(`/api/conversations/${thread}/compact`, "POST", {});
+    setEpoch((n) => n + 1); setRefresh((n) => n + 1);
+    return `Summarised: ${result.before} messages are now ${result.after}. The full transcript is kept on this machine.`;
+  };
   const stamp = JSON.stringify([state.usage, state.outside_content, Object.keys(state.tools ?? {}).length, live.messages.length > 0]);
 
   useEffect(() => {
@@ -250,7 +270,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
     <div className={`atrm-app ${sidebar ? "" : "atrm-app-wide"}`}>
       <Sidebar conversations={conversations ?? []} current={threadId} forget={forget} relabel={relabel} hide={() => setSidebar(false)}
                open={(id) => { openThread(id); if (narrow()) setSidebar(false); }}
-               view={view} show={(next) => { setView(view === next ? null : next); if (narrow()) setSidebar(false); }} />
+               attention={info.attention} view={view} show={(next) => { setView(view === next ? null : next); if (narrow()) setSidebar(false); }} />
       <div className="atrm-centre">
         <header className="atrm-header">
           <div className="atrm-header-left">
@@ -266,7 +286,9 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
                 Outside content read · {String(state.outside_content).split(",")[0]}
               </span>
             ) : (
-              <span className="atrm-pill atrm-pill-ok">Ready to help</span>
+              info.attention?.paused
+                ? <button className="atrm-pill atrm-pill-warn atrm-pill-button" title="New tasks and changing actions are refused until work is resumed" onClick={() => setView("operations")}>New work is paused</button>
+                : <span className="atrm-pill atrm-pill-ok">Ready to help</span>
             )}
             {usage.steps ? (
               <span className="atrm-pill">
@@ -280,15 +302,37 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
                 <button aria-label={`Stop using the skill ${skill}`} title="Stop using it" onClick={() => setSkill(null)}><Icon name="close" size={11} /></button>
               </span>
             ) : null}
-            <button className="atrm-pill atrm-pill-button" title="Change the provider or the model" onClick={() => setView("settings")}>
-              {model?.model ?? state.model ?? info.model ?? ""}
+            <button className="atrm-pill atrm-pill-button" title="Change the engine or the model" onClick={() => openSettings("model")}>
+              {model?.engine && model.engine !== "api" ? `${model.local_engines?.[model.engine]?.name ?? model.engine} · ` : ""}{model?.model ?? state.model ?? info.model ?? ""}
             </button>
+            <button className="atrm-icon-button" title={dark ? "Switch to light" : "Switch to dark"} aria-label={dark ? "Switch to light" : "Switch to dark"} onClick={toggleTheme}>
+              <Icon name={dark ? "sun" : "moon"} />
+            </button>
+            <div className="atrm-more">
+              <button className="atrm-icon-button" title="More for this conversation" aria-label="More for this conversation" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}>
+                <Icon name="dots" />
+              </button>
+              {more ? (
+                <>
+                  <div className="atrm-more-veil" onClick={() => setMore(false)} />
+                  <div className="atrm-more-menu" role="menu">
+                    <button role="menuitem" onClick={() => { setMore(false); setPreview(true); }}>What is sent to the model…</button>
+                    <button role="menuitem" disabled={!saved || live.isRunning} title={!saved ? "Nothing to summarise yet" : undefined}
+                            onClick={() => { setMore(false); if (window.confirm("Summarise this conversation to save space? ATRM continues from the summary. The full transcript stays on this machine.")) summarise().then(setToast).catch((e) => setToast(e instanceof Error ? e.message : String(e))); }}>
+                      Summarise this conversation
+                    </button>
+                    <button role="menuitem" onClick={() => { setMore(false); openSettings("check"); }}>Check the setup</button>
+                    <button role="menuitem" onClick={() => { setMore(false); openSettings("session"); }}>Session and tools</button>
+                  </div>
+                </>
+              ) : null}
+            </div>
           </div>
         </header>
         {infoError && <div className="work-error" role="alert">{infoError}<button className="atrm-link" onClick={() => setRefresh(n => n + 1)}>Reconnect</button></div>}
         <div className={`atrm-main ${featureView ? "atrm-main-workspace" : ""}`}>
           <main className={`atrm-chat ${fresh ? "atrm-chat-fresh" : ""}`}>
-            <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
+            <CopilotChat key={`${threadId}-${epoch}`} agentId={AGENT} threadId={threadId}
                          labels={{ chatInputPlaceholder: skill ? `Ask ATRM, following ${skill}…` : "Ask ATRM anything…",
                                    chatInputToolbarAddButtonLabel: "Skills and connections" }}
                          input={{ toolsMenu: menu, disclaimer: BelowTheBox }} />
@@ -297,11 +341,13 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
           {view ? (
             <Drawer view={view} close={() => setView(null)} info={info} session={state.session}
                     dark={dark} toggleTheme={toggleTheme} skills={skills} skill={skill} setSkill={setSkill} model={model}
-                    call={scopedCall}
+                    call={scopedCall} tab={settingsTab} setTab={setSettingsTab} stamp={stamp}
                     onChange={() => setRefresh((n) => n + 1)} />
           ) : null}
         </div>
       </div>
+      {preview ? <ContextPreview call={scopedCall} skill={skill} close={() => setPreview(false)} summarise={summarise} /> : null}
+      {toast ? <div className="atrm-toast" role="status" onClick={() => setToast("")}>{toast}</div> : null}
     </div>
     </SkillInUse.Provider>
     </Session.Provider>
@@ -358,7 +404,9 @@ function grouped(conversations: Conversation[]): [string, Conversation[]][] {
   return groups.filter(([, items]) => items.length > 0);
 }
 
-function Sidebar({ conversations, current, open, forget, relabel, hide, view, show }: {
+const GROUPS_KEY = "atrm-nav-closed";
+function Sidebar({ conversations, current, open, forget, relabel, hide, view, show, attention }: {
+  attention?: { unresolved_calls: number; paused: boolean };
   conversations: Conversation[]; current: string; open: (id: string) => void; forget: (id: string) => void; hide: () => void;
   relabel: (id: string, change: { title?: string; pinned?: boolean }) => void;
   view: View | null; show: (view: View) => void;
@@ -373,11 +421,21 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
     const wanted = query.trim().toLowerCase();
     return grouped(wanted ? conversations.filter((c) => c.title.toLowerCase().includes(wanted)) : conversations);
   }, [conversations, query]);
-  const links: [View, string, string][] = [
-    ["jobs", "brief", "Job search"], ["grants", "calendar", "Action approvals"], ["recovery", "activity", "Recovery & budgets"], ["operations", "settings", "Runtime controls"],
-    ["skills", "spark", "Skills"], ["memory", "memory", "Memory"], ["connections", "plug", "Connections"],
-    ["activity", "activity", "Activity"], ["settings", "settings", "Settings"],
+  // What he works with, and how you keep watch over what he does. Each group folds away.
+  const groups_nav: [string, [View, string, string][]][] = [
+    ["Assistant", [["skills", "spark", "Skills"], ["memory", "memory", "Memory"], ["connections", "plug", "Connections"], ["jobs", "brief", "Job search"]]],
+    ["Oversight", [["activity", "activity", "Activity"], ["grants", "shield", "Action approvals"], ["recovery", "life", "Recovery & budgets"], ["operations", "sliders", "Runtime controls"]]],
   ];
+  const [closed, setClosed] = useState<string[]>(() => {
+    try { return JSON.parse(window.localStorage.getItem(GROUPS_KEY) ?? "[]"); } catch { return []; }
+  });
+  const fold = (name: string) => {
+    const next = closed.includes(name) ? closed.filter((n) => n !== name) : [...closed, name];
+    setClosed(next);
+    try { window.localStorage.setItem(GROUPS_KEY, JSON.stringify(next)); } catch { /* not essential */ }
+  };
+  const badge = (id: View) => id === "recovery" && attention?.unresolved_calls ? String(attention.unresolved_calls)
+    : id === "operations" && attention?.paused ? "paused" : "";
   return (
     <aside className="atrm-sidebar">
       <div className="atrm-brand" title="Assistant to the Regional Manager">
@@ -425,28 +483,48 @@ function Sidebar({ conversations, current, open, forget, relabel, hide, view, sh
         ) : null}
       </nav>
       <div className="atrm-sidebar-foot">
-        {links.map(([id, icon, label]) => (
-          <button key={id} className={`atrm-foot-link ${view === id ? "atrm-foot-current" : ""}`} onClick={() => show(id)}>
-            <Icon name={icon} />{label}
-          </button>
-        ))}
+        {groups_nav.map(([name, links]) => {
+          const open_ = !closed.includes(name);
+          const flagged = links.some(([id]) => badge(id));
+          return (
+            <div key={name} className="atrm-nav-group">
+              <button className="atrm-nav-head" aria-expanded={open_} onClick={() => fold(name)}>
+                <span className={`atrm-nav-chevron ${open_ ? "atrm-nav-open" : ""}`}><Icon name="chevron" size={12} /></span>{name}
+                {!open_ && flagged ? <span className="atrm-nav-flag" aria-label="needs attention" /> : null}
+              </button>
+              {open_ ? links.map(([id, icon, label]) => (
+                <button key={id} className={`atrm-foot-link ${view === id ? "atrm-foot-current" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => show(id)}>
+                  <Icon name={icon} />{label}
+                  {badge(id) ? <span className="atrm-nav-badge">{badge(id)}</span> : null}
+                </button>
+              )) : null}
+            </div>
+          );
+        })}
+        <button className={`atrm-foot-link atrm-foot-settings ${view === "settings" ? "atrm-foot-current" : ""}`} aria-current={view === "settings" ? "page" : undefined} onClick={() => show("settings")}>
+          <Icon name="settings" />Settings
+        </button>
       </div>
     </aside>
   );
 }
 
+const PAGES: View[] = ["jobs", "memory", "operations", "recovery", "grants", "settings"];
 const TITLES: Record<View, string> = { jobs: "Job search", operations: "Runtime controls", recovery: "Recovery & budgets", grants: "Action approvals", skills: "Skills", memory: "Memory", connections: "Connections", activity: "Activity", settings: "Settings" };
 
-function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme, skills, skill, setSkill, model }: {
+function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme, skills, skill, setSkill, model, tab, setTab, stamp }: {
+  tab: SettingsTab; setTab: (tab: SettingsTab) => void; stamp: unknown;
   view: View; close: () => void; info: Info; session?: string; dark: boolean; toggleTheme: () => void;
   skills: Skill[]; skill: string | null; setSkill: (name: string | null) => void; model?: ModelStatus;
   call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
 }) {
   return (
-    <aside className={`atrm-panel ${["jobs", "memory", "operations", "recovery", "grants"].includes(view) ? "atrm-panel-workspace" : ""}`}>
+    <aside className={`atrm-panel ${PAGES.includes(view) ? "atrm-panel-workspace" : ""}`}>
       <div className="atrm-panel-head">
         <h2>{TITLES[view]}</h2>
-        <button className="atrm-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
+        <button className={PAGES.includes(view) ? "atrm-button" : "atrm-icon-button"} title="Back to the conversation" aria-label="Close" onClick={close}>
+          {PAGES.includes(view) ? "Back to chat" : <Icon name="close" />}
+        </button>
       </div>
       {view === "skills" ? <Skills skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
       {["jobs", "memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
@@ -456,51 +534,10 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
           <Connections connections={info.connections ?? []} call={call} onChange={onChange} />
         </>
       ) : null}
-      {view === "activity" ? (
-        <section>
-          <div className="atrm-muted atrm-lead">Every action that could change or send something, and what was decided.</div>
-          {info.actions?.length ? info.actions.map((a, i) => (
-            <div key={i} className={`atrm-action ${a.decision.startsWith("refused") ? "atrm-action-refused" : ""}`}>
-              <div><code>{a.tool}</code> <span className="atrm-muted">{a.decision}</span></div>
-              <div className="atrm-muted">{a.time}{a.after_outside_content ? " · after outside content" : ""}</div>
-              {a.warnings.map((w, j) => <div key={j} className="atrm-warning-line">{w}</div>)}
-            </div>
-          )) : <div className="atrm-muted">No action has changed or sent anything yet.</div>}
-        </section>
-      ) : null}
+      {view === "activity" ? <Activity call={call} stamp={stamp} /> : null}
       {view === "settings" ? (
-        <>
-          <Model status={model} call={call} onChange={onChange} />
-          <RuntimeSettings call={call} onChange={onChange} engine={model?.engine} />
-          <section>
-            <h3>Session</h3>
-            <div className="atrm-row"><span>Name</span><code title={session ?? info.session}>{session ?? info.session ?? "not started"}</code></div>
-            <div className="atrm-row"><span>Model</span><code>{info.model ?? ""}</code></div>
-            <div className="atrm-row"><span>Workspace</span><code title={info.workspace}>{info.workspace?.split("/").slice(-2).join("/")}</code></div>
-            {info.mcp?.connected.length ? <div className="atrm-row"><span>MCP servers</span><span>{info.mcp.connected.join(", ")}</span></div> : null}
-            {Object.entries(info.mcp?.failed ?? {}).map(([name, why]) => (
-              <div key={name} className="atrm-row atrm-row-bad"><span>{name}</span><span>{why}</span></div>
-            ))}
-          </section>
-          <section>
-            <h3>Appearance</h3>
-            <button className="atrm-button atrm-theme" onClick={toggleTheme}>
-              <Icon name={dark ? "sun" : "moon"} size={14} />{dark ? "Switch to light" : "Switch to dark"}
-            </button>
-          </section>
-          <section>
-            <h3>Tools</h3>
-            <div className="atrm-chips">
-              {(info.tools ?? []).map((t) => (
-                <span key={t.name} className={`atrm-chip ${t.asks ? "atrm-chip-asks" : ""}`}
-                      title={[t.asks ? "asks before running" : "runs without asking", t.outside ? "returns outside content" : "", t.sends ? "can send data out" : ""].filter(Boolean).join(" · ")}>
-                  {t.name}{t.asks ? " ·ask" : ""}{t.sends ? " ·send" : ""}
-                </span>
-              ))}
-            </div>
-            {!info.tools ? <div className="atrm-muted">Send a message to start a session.</div> : null}
-          </section>
-        </>
+        <SettingsPage tab={tab} setTab={setTab} model={model} call={call} onChange={onChange} dark={dark} toggleTheme={toggleTheme}
+                      info={{ session: session ?? info.session, model: info.model, workspace: info.workspace, tools: info.tools, mcp: info.mcp }} />
       ) : null}
     </aside>
   );

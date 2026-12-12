@@ -43,6 +43,8 @@ async def dispatch(area, body, config, base):
             return {'items': store.history(field(body, 'key'))}
         elif action != 'status':
             raise ValueError('Unsupported memory action')
+        if body.get('all') is True:  # replaced and forgotten ones too, each with how it stands
+            return {'items': [dict(item, status=store.status(item)) for item in store.items], 'kinds': list(KINDS)}
         return {'items': store.active(), 'kinds': list(KINDS)}
     if area == 'jobs':
         workflow = Workflow(state / 'jobs.sqlite', workspace)
@@ -70,6 +72,8 @@ async def dispatch(area, body, config, base):
     if area == 'operations':
         if action == 'status':
             return ops.diagnose()
+        if action == 'inspect':
+            return ops.inspect()
         if action in ('pause', 'resume'):
             return getattr(ops, action)()
         if action == 'eval':
@@ -103,7 +107,7 @@ async def dispatch(area, body, config, base):
             return {'attempt': attempt, 'answer': answer}
         if action != 'status':
             raise ValueError('Unsupported recovery action')
-        return {'calls': cli.open_journal(base, '', lock=False).status() if path.exists() else [],
+        return {'calls': cli.open_journal(base, '', lock=False).status(everything=body.get('all') is True) if path.exists() else [],
                 'budgets': read_budgets(path, None), 'children': read_children(path, None)}
     if area == 'grants':
         path = state / 'google-actions.sqlite'
