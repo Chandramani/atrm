@@ -17,6 +17,22 @@ READ_CHARS = 40_000  # the most text one read returns, about 10,000 tokens
 MAX_FILE_BYTES = 5_000_000  # larger files are not opened at all
 
 
+class RejectedBeforeWrite(ValueError):  # noqa: N818 - reads as the observed error kind
+    """A builtin workspace tool refused its arguments before mutating any user file or data.
+
+    Raised only by host code in `local_tools`, at checks that run before the first mkdir, open or
+    write of user data. The "no effect" claim covers user files and data only: internal metadata
+    such as the writer's .atrm-write.lock and journal rows may still have been created or touched.
+    The registry honours it only for the handlers `local_tools` registered: the same class
+    raised by any other handler, and any returned result field, still leaves the effect unknown.
+    `shown_as` keeps the observed error text exactly as it was ("ValueError: ...").
+    """
+
+    def __init__(self, message, shown_as="ValueError"):
+        super().__init__(message)
+        self.shown_as = shown_as  # the observed error kind, whoever raised it
+
+
 class Taint:
     """Whether this session has read content from outside the user's control.
 
@@ -125,6 +141,8 @@ class Registry:
         # The error becomes the observed result, but it is not evidence that nothing happened.
         self.after_unsettled = None
         self.revisions = None  # the workspace's LocalRevisions, once local tools are added
+        # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any user-data write.
+        self._rejects_before_write = set()
 
     def add(self, tool):
         if tool.name in self.tools:
@@ -231,8 +249,18 @@ class Registry:
             limit = (self.tools[name].timeout if name in self.tools else None) or self.timeout
             return {"error": f"{name} did not finish within {limit:.0f} seconds and was stopped."}
         except Exception as exc:  # noqa: BLE001 - tool failures become observations
-            self._unsettled(started, name, arguments)
-            return {"error": f"{type(exc).__name__}: {exc}"}
+            # The observed text is the same for every handler ("ValueError: ..."); only a builtin
+            # workspace tool's own pre-write check is settled, every other error stays unknown.
+            if not self._rejected_before_write(name, exc):
+                self._unsettled(started, name, arguments)
+            return {"error": f"{getattr(exc, 'shown_as', None) or type(exc).__name__}: {exc}"}
+
+    def _rejected_before_write(self, name, exc):
+        """Whether a builtin workspace tool's own pre-write check refused the call. Only that exact
+        host exception from a handler local_tools registered counts; nothing else is proof."""
+        tool = self.tools.get(name)
+        return (type(exc) is RejectedBeforeWrite and tool is not None
+                and tool.handler in self._rejects_before_write)
 
     def _unsettled(self, started, name, arguments):
         if started and self.after_unsettled:
@@ -269,7 +297,24 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
 
     revisions = LocalRevisions(root, lambda: registry.scope)
     registry.revisions = revisions  # how a sub-agent's local sources are rechecked later
-    safe = revisions.path
+
+    def safe(path):
+        """The canonical workspace path. Its refusals (escape, hidden) are known pre-write rejections;
+        the observed text stays "ValueError: ..." for every tool."""
+        try:
+            return revisions.path(path)
+        except ValueError as exc:
+            raise RejectedBeforeWrite(str(exc)) from exc
+
+    def before_write(check, *args):
+        """Run a read-only precondition, turning its refusal into the settled host rejection while
+        keeping the observed error kind and text."""
+        try:
+            return check(*args)
+        except (OSError, ValueError) as exc:
+            if type(exc) is RejectedBeforeWrite:
+                raise
+            raise RejectedBeforeWrite(str(exc), type(exc).__name__) from exc
 
     taint = registry.taint
 
@@ -367,25 +412,30 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
 
     def check_size(content):
         if len(content.encode()) > MAX_CHARS:
-            raise ValueError(f"Content exceeds {MAX_CHARS // 1000} KB")
+            raise RejectedBeforeWrite(f"Content exceeds {MAX_CHARS // 1000} KB")
 
     async def mutate(args, operation):
+        # The internal .atrm-write.lock may be created/locked before any check below; only user
+        # files are covered by the "no effect" claim of a RejectedBeforeWrite.
         async with revisions.lock():
+            # Everything up to mkdir only reads: its refusals are known to have changed no user file.
             target = safe(args["path"])
             expected = args.get("expected_revision")
             if expected is not None:
-                original = revisions.require(args["path"], expected)
+                original = before_write(revisions.require, args["path"], expected)
             else:
                 if require_revisions and target.exists():
-                    raise ValueError("Host strict mode requires expected_revision for existing-file edits")
-                original = target.read_bytes() if operation != "written" and target.exists() else b""
+                    raise RejectedBeforeWrite("Host strict mode requires expected_revision for existing-file edits")
+                # A missing edit target fails here with the OS's own error, before old_text is counted.
+                reading = operation == "edited" or (operation == "appended" and target.exists())
+                original = before_write(target.read_bytes) if reading else b""
             if target.exists() and not target.stat().st_mode & 0o222:
-                raise PermissionError("File is no longer writable")
+                raise RejectedBeforeWrite("File is no longer writable", "PermissionError")
             if operation == "edited":
-                text = original.decode("utf-8")
+                text = before_write(original.decode, "utf-8")
                 found = text.count(args["old_text"])
                 if found != 1:
-                    raise ValueError(f"old_text must match exactly once; it matches {found} times")
+                    raise RejectedBeforeWrite(f"old_text must match exactly once; it matches {found} times")
                 check_size(args["new_text"])
                 content = text.replace(args["old_text"], args["new_text"], 1).encode()
             else:
@@ -393,6 +443,7 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
                 content = (original if operation == "appended" else b"") + args["content"].encode()
             if operation == "edited" and not target.exists():
                 raise FileNotFoundError(args["path"])
+            # From here on user data may change: every error stays generic, so its effect is unknown.
             target.parent.mkdir(parents=True, exist_ok=True)
             # Recheck after preparation, before the synchronous replacement + taint boundary.
             if expected is not None:
@@ -464,6 +515,8 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
         ),
         edit_file,
     ))
+    # Only these handlers' own RejectedBeforeWrite settles a call as having changed no user data.
+    registry._rejects_before_write.update((write_file, append_file, edit_file))
 
 
 def encode_result(value):

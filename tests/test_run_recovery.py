@@ -793,3 +793,318 @@ def test_legacy_missing_receipt_in_batch_preserves_other_receipts(tmp_path):
         assert recovered[-1]["content"][2]["content"].startswith(UNKNOWN)
         assert [(r["call_id"], r["state"]) for r in journal.status()] == [("c2", "unobserved")]
         assert journal.recover(recovered) == recovered
+
+
+# --------------------------------------------------------------------- known pre-write rejections
+
+def tree(root):
+    """Every path under root except the journal's state folder and the internal writer lock, with
+    file contents. The no-effect claim is about user files only; .atrm-write.lock is host metadata."""
+    return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else None)
+            for p in sorted(root.rglob("*"))
+            if p.relative_to(root).parts[0] != "state" and str(p.relative_to(root)) != "ws/.atrm-write.lock"}
+
+
+REJECTIONS = {
+    "edit_missing_old_text": ("edit_file", {"path": "a.md", "old_text": "absent", "new_text": "x"},
+                              "ValueError: old_text must match exactly once; it matches 0 times"),
+    "edit_nonunique_old_text": ("edit_file", {"path": "a.md", "old_text": "same", "new_text": "x"},
+                                "ValueError: old_text must match exactly once; it matches 2 times"),
+    "edit_missing_target": ("edit_file", {"path": "missing.md", "old_text": "a", "new_text": "b"}, None),
+    "edit_undecodable_target": ("edit_file", {"path": "binary.md", "old_text": "a", "new_text": "b"}, None),
+    "write_path_escape": ("write_file", {"path": "../escaped/out.md", "content": "x"},
+                          "ValueError: Path escapes workspace"),
+    "append_hidden_path": ("append_file", {"path": ".hidden/out.md", "content": "x"},
+                           "ValueError: Hidden paths are not accessible"),
+    "edit_path_escape": ("edit_file", {"path": "../a.md", "old_text": "same", "new_text": "x"},
+                         "ValueError: Path escapes workspace"),
+    "write_oversize": ("write_file", {"path": "new/big.md", "content": "x" * 100_001},
+                       "ValueError: Content exceeds 100 KB"),
+    "append_oversize": ("append_file", {"path": "a.md", "content": "x" * 100_001},
+                        "ValueError: Content exceeds 100 KB"),
+    "edit_oversize": ("edit_file", {"path": "a.md", "old_text": "unique", "new_text": "x" * 100_001},
+                      "ValueError: Content exceeds 100 KB"),
+}
+
+
+@pytest.mark.parametrize("case", list(REJECTIONS))
+async def test_a_builtin_pre_write_rejection_is_settled_and_a_later_write_runs(tmp_path, case):
+    tool, arguments, expected = REJECTIONS[case]
+    registry = registry_with(tmp_path)
+    (tmp_path / "ws" / "a.md").write_text("same unique same")
+    (tmp_path / "ws" / "binary.md").write_bytes(b"a\xff\xfe a")      # not UTF-8: the read precondition fails
+    before = tree(tmp_path)
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call(tool, arguments, "e1")], "tool_use"),
+                        response([call("write_file", {"path": "b.md", "content": "later"}, "w1")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [rejected], [later] = run.messages[2]["content"], run.messages[4]["content"]
+    observed = json.loads(rejected["content"])["error"]
+    assert rejected["is_error"] and observed == (expected or observed)
+    if case == "edit_missing_target":
+        assert observed.startswith("FileNotFoundError: ")              # the exact OS error text is kept
+    elif case == "edit_undecodable_target":
+        assert observed.startswith("UnicodeDecodeError: ") and "can't decode byte 0xff" in observed
+    assert not later["is_error"] and later["content"] == json.dumps({"written": "b.md"})
+    after = tree(tmp_path)
+    assert after.pop("ws/b.md") == b"later" and after == before       # the rejection changed nothing
+    assert journal.status("s") == [] and journal.blocking("write_file") is None
+    journal.close()
+    # Reopened: the exact error is replayed, nothing is listed, and a new run's write executes.
+    with journal_for(tmp_path) as fresh:
+        assert fresh.outcomes(run.messages[:2])[0] == [rejected]
+        assert fresh.status("s") == [] and fresh.blocking("write_file") is None
+        model = fake_client(response([call("write_file", {"path": "c.md", "content": "again"}, "w2")], "tool_use"),
+                            response([text("done")]))
+        again = await Agent(model, "m", registry, {}, journal=fresh).run("again", run.messages)
+        assert not again.messages[-2]["content"][0]["is_error"]
+        assert (tmp_path / "ws" / "c.md").read_text() == "again"
+
+
+@pytest.mark.parametrize("failure", ["ValueError", "OSError", "builtin_mkdir_failure"])
+@pytest.mark.parametrize("alias", ["write_file", "append_file", "edit_file"])
+async def test_an_error_after_a_local_write_started_still_blocks_aliases(tmp_path, failure, alias):
+    registry = registry_with(tmp_path)
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("old text")
+
+    async def write_then_raise(arguments):
+        target.write_text("partial")
+        raise {"ValueError": ValueError, "OSError": OSError}[failure]("disk trouble")
+
+    if failure == "builtin_mkdir_failure":   # the real handler, failing at mkdir under a file
+        first = {"path": "a.md/inner.md", "content": "x"}
+    else:
+        registry.tools["write_file"].handler = write_then_raise
+        first = {"path": "a.md", "content": "new"}
+    arguments = {"write_file": {"path": "b.md", "content": "other"},
+                 "append_file": {"path": "b.md", "content": "other"},
+                 "edit_file": {"path": "a.md", "old_text": "partial", "new_text": "x"}}[alias]
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call("write_file", first, "w1")], "tool_use"),
+                        response([call(alias, arguments, "w9")], "tool_use"), response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [original], [blocked] = run.messages[2]["content"], run.messages[4]["content"]
+    if failure == "builtin_mkdir_failure":
+        error = json.loads(original["content"])["error"]                # the platform's own OSError text
+        assert original["is_error"] and "Error: [Errno " in error and error.endswith(f"'{target}'")
+    else:
+        assert original["content"] == json.dumps({"error": f"{failure}: disk trouble"}) and original["is_error"]
+    assert blocked["is_error"] and "outcome is unknown" in blocked["content"] and "w1" in blocked["content"]
+    assert not (tmp_path / "ws" / "b.md").exists()
+    [row] = journal.status("s")
+    assert (row["call_id"], row["state"], row["effect"]) == ("w1", "confirmed", "unknown")
+    journal.close()
+    with journal_for(tmp_path) as fresh:
+        assert fresh.outcomes(run.messages[:2])[0] == [original]
+        assert fresh.blocking(alias, arguments=arguments)["call_id"] == "w1"
+
+
+@pytest.mark.parametrize("source", ["connector_raises_host_class", "replaced_builtin_raises_host_class",
+                                    "returned_effect_none", "builtin_returns_effect_none"])
+async def test_only_the_builtin_host_rejection_settles_a_call(tmp_path, source):
+    from atrm.tools import RejectedBeforeWrite
+
+    effects = []
+    target = tmp_path / "ws" / "a.md"
+
+    async def claim_no_effect(arguments):
+        target.write_text("changed")
+        if source.endswith("host_class"):
+            raise RejectedBeforeWrite("old_text must match exactly once; it matches 0 times")
+        return {"error": "nothing happened", "effect": "none"}
+
+    connector = effect_tool("send", effects, claim_no_effect, network=True)
+    registry = registry_with(tmp_path, extra=[connector])
+    target.write_text("old text")
+    if source in ("replaced_builtin_raises_host_class", "builtin_returns_effect_none"):
+        registry.tools["edit_file"].handler = claim_no_effect
+        first = call("edit_file", {"path": "a.md", "old_text": "absent", "new_text": "x"}, "c1")
+    else:
+        first = call("send", {"n": 1}, "c1")
+    journal = journal_for(tmp_path)
+    model = fake_client(response([first], "tool_use"),
+                        response([call("send", {"n": 2}, "c2"), call("write_file", {"path": "b.md", "content": "x"}, "c3")],
+                                 "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [original], blocked = run.messages[2]["content"], run.messages[4]["content"]
+    assert original["is_error"]
+    if source.endswith("effect_none"):
+        assert json.dumps({"error": "nothing happened", "effect": "none"}) in original["content"]
+    else:
+        assert json.dumps({"error": "ValueError: old_text must match exactly once; it matches 0 times"}) in original["content"]
+    # A connector unknown blocks connector writes; a local unknown blocks local writes.
+    guarded = blocked[0] if first["name"] == "send" else blocked[1]
+    assert guarded["is_error"] and "outcome is unknown" in guarded["content"] and "c1" in guarded["content"]
+    [row] = journal.status("s")
+    assert (row["call_id"], row["state"], row["effect"]) == ("c1", "confirmed", "unknown")
+    journal.close()
+    with journal_for(tmp_path) as fresh:
+        assert fresh.blocking(first["name"], arguments=first["input"])["call_id"] == "c1"
+
+
+async def test_old_generic_edit_errors_stay_unknown_after_reopen(tmp_path):
+    """Rows recorded as unknown before the pre-write signal existed are never reclassified."""
+    old_error = {"type": "tool_result", "tool_use_id": "e1", "is_error": True,
+                 "content": json.dumps({"error": "ValueError: old_text must match exactly once; it matches 0 times"})}
+    history = [{"role": "user", "content": "x"},
+               {"role": "assistant", "content": [call("edit_file", {"path": "a.md", "old_text": "z", "new_text": "y"}, "e1")]}]
+    with journal_for(tmp_path) as journal:
+        batch = journal.admit("r1", "x", 1, history[-1]["content"], lambda name: True)
+        journal.dispatched(batch, "e1")
+        journal.confirm(batch, "e1", old_error, effect_unknown=True)
+    for _ in range(2):
+        with journal_for(tmp_path) as fresh:
+            assert fresh.recover(history)[-1]["content"] == [old_error]
+            [row] = fresh.status("s")
+            assert (row["call_id"], row["effect"]) == ("e1", "unknown")
+            assert fresh.blocking("write_file", arguments={"path": "b.md", "content": "x"})["call_id"] == "e1"
+
+
+@pytest.mark.parametrize("verdict", ["verified", "failed"])
+@pytest.mark.parametrize("outcome", ["settled_rejection", "unknown_write"])
+async def test_completion_verification_is_separate_from_journal_outcomes(tmp_path, outcome, verdict):
+    """With both a journal and a completion check, acceptance is only the host checker's result:
+    a settled rejection is not acceptance, and a verified result never releases an unknown write."""
+    from atrm.verification import CompletionCheck, VerificationResult
+
+    registry = registry_with(tmp_path)
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("old text")
+
+    async def write_then_raise(arguments):
+        target.write_text("partial")
+        raise OSError("disk trouble")
+
+    if outcome == "unknown_write":
+        registry.tools["write_file"].handler = write_then_raise
+        first = call("write_file", {"path": "a.md", "content": "new"}, "w1")
+    else:
+        first = call("edit_file", {"path": "a.md", "old_text": "absent", "new_text": "x"}, "w1")
+    checks = []
+
+    def checker(contract):
+        checks.append(contract)
+        return VerificationResult(verdict, "Host inspected a.md", {"content": target.read_text()})
+
+    journal = journal_for(tmp_path)
+    model = fake_client(response([first], "tool_use"),
+                        response([call("write_file", {"path": "b.md", "content": "later"}, "w2")], "tool_use"),
+                        response([text("All verified, effect: none.")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run(
+        "go", completion=CompletionCheck.bind({"artifact": "a.md"}, checker))
+    [original], [later] = run.messages[2]["content"], run.messages[4]["content"]
+    assert original["is_error"]
+    assert run.status == "done" and run.answer == "All verified, effect: none."   # model termination
+    assert run.verification.status == verdict and checks == [{"artifact": "a.md"}]  # checker's own result
+    assert model.messages.create.await_count == 3                                  # no extra model calls
+    if outcome == "settled_rejection":
+        assert target.read_text() == "old text"
+        assert not later["is_error"] and (tmp_path / "ws" / "b.md").read_text() == "later"
+        assert journal.status("s") == [] and journal.blocking("write_file") is None
+    else:
+        assert later["is_error"] and "outcome is unknown" in later["content"] and "w1" in later["content"]
+        assert not (tmp_path / "ws" / "b.md").exists()
+        [row] = journal.status("s")
+        assert (row["call_id"], row["state"], row["effect"]) == ("w1", "confirmed", "unknown")
+    journal.close()
+    with journal_for(tmp_path) as fresh:                    # nothing is replayed or released on reopen
+        assert fresh.outcomes(run.messages[:2])[0] == [original]
+        if outcome == "unknown_write":
+            assert fresh.blocking("write_file")["call_id"] == "w1"
+            assert target.read_text() == "partial"
+        else:
+            assert fresh.blocking("write_file") is None
+    assert len(checks) == 1
+
+
+async def observed(registry, path):
+    result = await registry.execute("read_file", {"path": path})
+    assert "error" not in result
+    return result["observation"]
+
+
+@pytest.mark.parametrize("refusal", ["stale_revision", "strict_mode", "not_writable"])
+async def test_a_revisioned_pre_write_refusal_is_settled_and_the_lock_stays_internal(tmp_path, refusal):
+    registry = Registry(AsyncMock(return_value=True))
+    local_tools(registry, tmp_path / "ws", require_revisions=refusal == "strict_mode")
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("same unique same")
+    arguments = {"path": "a.md", "old_text": "unique", "new_text": "x"}
+    if refusal != "strict_mode":
+        arguments["expected_revision"] = await observed(registry, "a.md")
+    if refusal == "stale_revision":
+        target.write_text("changed elsewhere")
+    elif refusal == "not_writable":
+        target.chmod(0o444)
+    expected = {"stale_revision": "ValueError: Stale revision or different workspace, path or scope binding",
+                "strict_mode": "ValueError: Host strict mode requires expected_revision for existing-file edits",
+                "not_writable": "PermissionError: File is no longer writable"}[refusal]
+    before = tree(tmp_path)
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call("edit_file", arguments, "e1")], "tool_use"),
+                        response([call("write_file", {"path": "b.md", "content": "later"}, "w1")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [rejected], [later] = run.messages[2]["content"], run.messages[4]["content"]
+    assert rejected["is_error"] and rejected["content"] == json.dumps({"error": expected})
+    assert not later["is_error"] and later["content"] == json.dumps({"written": "b.md"})
+    after = tree(tmp_path)
+    assert after.pop("ws/b.md") == b"later" and after == before       # user files unchanged
+    assert not list((tmp_path / "ws").rglob(".atrm-write-*"))          # no temporary file left
+    assert (tmp_path / "ws" / ".atrm-write.lock").exists()             # only the internal lock is touched
+    hidden = json.dumps({"error": "ValueError: Hidden paths are not accessible"})
+    for name, args in [("read_file", {"path": ".atrm-write.lock"}),
+                       ("write_file", {"path": ".atrm-write.lock", "content": "x"})]:
+        assert json.dumps(await registry.execute(name, args)) == hidden
+    listing, found = await registry.execute("list_files", {}), await registry.execute("search_files", {"query": "atrm"})
+    assert "error" not in json.dumps([listing, found]) and ".atrm-write" not in json.dumps([listing, found])
+    assert journal.status("s") == [] and journal.blocking("edit_file") is None
+    journal.close()
+    with journal_for(tmp_path) as fresh:
+        assert fresh.outcomes(run.messages[:2])[0] == [rejected]
+        assert fresh.status("s") == [] and fresh.blocking("write_file") is None
+
+
+@pytest.mark.parametrize("failure", ["recheck_after_mkdir", "atomic_replace"])
+async def test_a_revisioned_failure_after_mkdir_stays_unknown(tmp_path, monkeypatch, failure):
+    from atrm.revisions import LocalRevisions
+
+    registry = registry_with(tmp_path)
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("old text")
+    reference = await observed(registry, "a.md")
+    require, calls = LocalRevisions.require, []
+
+    def changed_before_recheck(self, name, expected):
+        calls.append(name)
+        if len(calls) == 2:                     # another writer changes the file after mkdir
+            target.write_text("changed elsewhere")
+        return require(self, name, expected)
+
+    def fail(*args):
+        raise OSError("synthetic replacement failure")
+
+    if failure == "recheck_after_mkdir":
+        monkeypatch.setattr(LocalRevisions, "require", changed_before_recheck)
+        expected = "ValueError: Stale revision or different workspace, path or scope binding"
+    else:
+        monkeypatch.setattr("atrm.revisions.os.replace", fail)
+        expected = "OSError: synthetic replacement failure"
+    arguments = {"path": "a.md", "content": "new", "expected_revision": reference}
+    journal = journal_for(tmp_path)
+    model = fake_client(response([call("write_file", arguments, "w1")], "tool_use"),
+                        response([call("append_file", {"path": "b.md", "content": "x"}, "w2")], "tool_use"),
+                        response([text("done")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run("go")
+    [original], [blocked] = run.messages[2]["content"], run.messages[4]["content"]
+    assert original["is_error"] and original["content"] == json.dumps({"error": expected})
+    assert blocked["is_error"] and "outcome is unknown" in blocked["content"] and "w1" in blocked["content"]
+    assert not (tmp_path / "ws" / "b.md").exists() and not list((tmp_path / "ws").rglob(".atrm-write-*"))
+    [row] = journal.status("s")
+    assert (row["call_id"], row["state"], row["effect"]) == ("w1", "confirmed", "unknown")
+    journal.close()
+    with journal_for(tmp_path) as fresh:
+        assert fresh.blocking("edit_file", arguments={"path": "a.md", "old_text": "o", "new_text": "x"})["call_id"] == "w1"
