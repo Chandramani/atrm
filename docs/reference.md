@@ -45,12 +45,13 @@ instructions + date + memory + skills      task + session history
 | `skills.py` | Loading built-in and user skills |
 | `settings.py` | Adding and removing MCP servers in `atrm.toml` for the web interface, with tokens kept in `.env` |
 | `server.py` | The web interface's server: an AG-UI endpoint that streams what the agent does and pauses for approvals |
-| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `ui`, `run` and `chat` commands, and the session setup both interfaces share |
+| `run_journal.py` | The per-call run journal, recovery of interrupted tool calls, and the single-writer session lock |
+| `cli.py` | Settings, `.env`, sessions, the trace, and the `init`, `doctor`, `login`, `logout`, `skills`, `memory`, `context`, `actions`, `recovery`, `ui`, `run` and `chat` commands, and the session setup both interfaces share |
 
 Design points:
 
 - **Tool arguments stay one dict.** A handler receives the model's arguments as a single value, so nothing the model sends can change which tool runs. An allowlisted tool cannot be used to reach another tool on the same server.
-- **Progress is saved after every step.** An interrupted run keeps what it did. A history that ends on tool calls with no results is repaired on the next run by appending "interrupted" results, so the record stays append-only.
+- **Progress is saved after every step, and each tool call is journaled.** An interrupted run keeps what it did. A history that ends on tool calls with no results is closed on the next run with what the run journal knows about each call (stored result, did not run, or outcome unknown), so the record stays append-only and truthful. See [interrupted runs](run-recovery.md).
 - **Early stops are answers, not crashes.** A reply cut off at the output limit, a refusal or a full context each end the run with a plain explanation and a distinct exit status.
 - **The prompt prefix is cached.** The system prompt carries the date at day precision and the tools are sent in a fixed order, so each step reuses the cached prefix of the one before.
 - **Long sessions are summarised.** When a session's context passes `compact_at_tokens`, the older history is replaced by a summary, the latest exchanges are kept, and the full transcript is archived beside it. `--compact` does it on demand.

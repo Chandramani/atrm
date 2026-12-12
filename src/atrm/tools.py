@@ -14,6 +14,20 @@ READ_CHARS = 40_000  # the most text one read returns, about 10,000 tokens
 MAX_FILE_BYTES = 5_000_000  # larger files are not opened at all
 
 
+class RejectedBeforeWrite(ValueError):  # noqa: N818 - reads as the observed error kind
+    """A builtin workspace tool refused its arguments before touching any file.
+
+    Raised only by host code in `local_tools`, at checks that run before the first mkdir, open or
+    write. The registry honours it only for the handlers `local_tools` registered: the same class
+    raised by any other handler, and any returned result field, still leaves the effect unknown.
+    `shown_as` keeps the observed error text exactly as it was ("ValueError: ...").
+    """
+
+    def __init__(self, message, shown_as="ValueError"):
+        super().__init__(message)
+        self.shown_as = shown_as  # the observed error kind, whoever raised it
+
+
 class Taint:
     """Whether this session has read content from outside the user's control.
 
@@ -115,6 +129,14 @@ class Registry:
         self.scope = None  # name patterns of the only tools usable right now, when a skill sets them
         self.history = list  # returns the session's messages, for working out where values came from
         self.log = log or (lambda *record, **details: None)
+        # Called with (name, arguments) after review and approval, just before the handler starts:
+        # the last point at which a call is known not to have run.
+        self.before_dispatch = None
+        # Called with (name, arguments) when a started handler raises, times out or returns an error.
+        # The error becomes the observed result, but it is not evidence that nothing happened.
+        self.after_unsettled = None
+        # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any write.
+        self._rejects_before_write = set()
 
     def add(self, tool):
         if tool.name in self.tools:
@@ -165,6 +187,7 @@ class Registry:
         return allowed and not reasons, reasons, notes
 
     async def execute(self, name, arguments):
+        started = False
         try:
             tool = self.tools.get(name)
             if tool is None:
@@ -199,20 +222,43 @@ class Registry:
                 self.log(name, arguments, decision, tainted, reasons)
                 if tainted:
                     self.actions_after_untrusted += 1
+            if self.before_dispatch:
+                self.before_dispatch(name, arguments)
+            started = True
             async with asyncio.timeout(tool.timeout or self.timeout):
                 # The arguments stay one dict: nothing the model sends can become a keyword
                 # that changes which tool runs.
                 result = await tool.handler(arguments)
+            if isinstance(result, dict) and "error" in result:
+                # A returned error is an observation, not proof that a write had no effect.
+                # Keep the result intact; only calls that reached the handler are uncertain.
+                self._unsettled(started, name, arguments)
             if tool.private:
                 self.taint.private = True
             if tool.untrusted:
                 self.taint.touch(name, tool.quarantine)
             return result
         except TimeoutError:
+            self._unsettled(started, name, arguments)
             limit = (self.tools[name].timeout if name in self.tools else None) or self.timeout
             return {"error": f"{name} did not finish within {limit:.0f} seconds and was stopped."}
         except Exception as exc:  # noqa: BLE001 - tool failures become observations
-            return {"error": f"{type(exc).__name__}: {exc}"}
+            # The observed text is the same for every handler ("ValueError: ..."); only a builtin
+            # workspace tool's own pre-write check is settled, every other error stays unknown.
+            if not self._rejected_before_write(name, exc):
+                self._unsettled(started, name, arguments)
+            return {"error": f"{getattr(exc, 'shown_as', None) or type(exc).__name__}: {exc}"}
+
+    def _rejected_before_write(self, name, exc):
+        """Whether a builtin workspace tool's own pre-write check refused the call. Only that exact
+        host exception from a handler local_tools registered counts; nothing else is proof."""
+        tool = self.tools.get(name)
+        return (type(exc) is RejectedBeforeWrite and tool is not None
+                and tool.handler in self._rejects_before_write)
+
+    def _unsettled(self, started, name, arguments):
+        if started and self.after_unsettled:
+            self.after_unsettled(name, arguments)
 
 
 def object_schema(properties, required):
@@ -246,9 +292,9 @@ def local_tools(registry, workspace, untrusted_paths=()):
     def safe(path):
         target = (root / path).resolve()
         if not target.is_relative_to(root):
-            raise ValueError("Path escapes workspace")
+            raise RejectedBeforeWrite("Path escapes workspace")
         if any(part.startswith(".") for part in target.relative_to(root).parts):
-            raise ValueError("Hidden paths are not accessible")
+            raise RejectedBeforeWrite("Hidden paths are not accessible")
         return target
 
     taint = registry.taint
@@ -339,7 +385,7 @@ def local_tools(registry, workspace, untrusted_paths=()):
 
     def check_size(content):
         if len(content.encode()) > MAX_CHARS:
-            raise ValueError(f"Content exceeds {MAX_CHARS // 1000} KB")
+            raise RejectedBeforeWrite(f"Content exceeds {MAX_CHARS // 1000} KB")
 
     async def write_file(args):
         check_size(args["content"])
@@ -360,11 +406,15 @@ def local_tools(registry, workspace, untrusted_paths=()):
 
     async def edit_file(args):
         target = safe(args["path"])
-        text = target.read_text()
+        try:
+            text = target.read_text()
+        except (OSError, UnicodeDecodeError) as exc:  # the read precondition: nothing written yet
+            raise RejectedBeforeWrite(str(exc), type(exc).__name__) from exc
         found = text.count(args["old_text"])
         if found != 1:
-            raise ValueError(f"old_text must match exactly once; it matches {found} times")
+            raise RejectedBeforeWrite(f"old_text must match exactly once; it matches {found} times")
         check_size(args["new_text"])
+        # Everything below may change the file: its errors stay generic, so their effect is unknown.
         target.write_text(text.replace(args["old_text"], args["new_text"], 1))
         written(target)
         return {"edited": args["path"]}
@@ -413,6 +463,8 @@ def local_tools(registry, workspace, untrusted_paths=()):
         ),
         edit_file,
     ))
+    # Only these handlers' own RejectedBeforeWrite settles a call as having written nothing.
+    registry._rejects_before_write.update((write_file, append_file, edit_file))
 
 
 def encode_result(value):

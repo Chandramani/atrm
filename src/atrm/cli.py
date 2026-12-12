@@ -13,7 +13,7 @@ from pathlib import Path
 import anthropic
 
 from . import providers
-from .agent import Agent, Usage, compact, repair
+from .agent import Agent, Usage, compact
 from .context import Scratchpad, scratch_tools
 from .google import TOOL_NAMES as GOOGLE_TOOLS
 from .google_actions import WRITE_TOOL_NAMES
@@ -21,6 +21,7 @@ from .mcp import MCPConnections, expand
 from .memory import KINDS, MemoryStore, memory_tools
 from .paths import config_path as default_config_path
 from .paths import state_dir
+from .run_journal import RunJournal, SessionBusy, restore_taint
 from .skills import load_skills
 from .tools import Registry, Taint, Tool, local_tools, object_schema
 
@@ -650,7 +651,7 @@ class Live:
                 # Record that it was stopped, so the conversation shows what was asked and the
                 # next message starts from a history that is complete.
                 history = list(self.messages) if steps else [*self.messages, {"role": "user", "content": task}]
-                history = repair(history)
+                history = self.agent.recover(history)
                 history.append({"role": "assistant", "content": [{"type": "text", "text": STOPPED_NOTE}]})
                 self.messages = history
                 self.save()
@@ -670,11 +671,10 @@ class Live:
 
 
 @asynccontextmanager
-async def open_session(config, base, name, approve, *, attended=True, yes=False, extra_approve=(), new=False,
+async def _open_session(config, base, name, approve, *, journal, attended=True, yes=False, extra_approve=(), new=False,
                        note=None, trace=None, observe=None, skills=None, client_options=None, present=False):
-    """Build the agent for one session, with every source and safeguard attached, and close it after.
+    """The session itself, given its already locked run journal.
 
-    The command line and the web interface both go through here, so they behave the same.
     `attended` says whether a person is there to answer approval questions.
     """
     from .safety import ActionLog, Vault
@@ -779,11 +779,13 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
                           for block in message["content"])
     taint.source = session_taint(state)  # a resumed session that read outside content still holds it
     taint.private = bool(messages)  # and one with any history has very likely read your own data
+    # Outside content returned just before an interruption, which the saved file may not record.
+    restore_taint(taint, journal.outcomes(messages)[1])
     compact_at = config.get("compact_at_tokens", 150000)
     live = Live(name=name, config=config, base=base, registry=registry, taint=taint, store=store,
                 scratchpad=scratchpad, skills=skills, state=state, messages=messages,
                 context_tokens=context_tokens, compact_at=compact_at, pricing=prices(config),
-                note=note, google_services=google_services, drawing=drawing)
+                note=note, google_services=google_services, drawing=drawing, journal=journal)
     try:
         async with (
             MCPConnections(config.get("mcp_servers", {}), registry, base,
@@ -805,6 +807,7 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
                 max_tools=config.get("max_tools", 40), core_tools=CORE_TOOLS, on_compact=live.archive,
                 quarantine=quarantine, reader_model=helper_model(config, config.get("subagent_model")),
                 vault=Vault(state_dir(base) / "quarantine" / name), observe=observe, presenting=guide,
+                journal=journal,
             )
             if quarantine != "off":
                 agent.enable_reader()
@@ -814,11 +817,132 @@ async def open_session(config, base, name, approve, *, attended=True, yes=False,
             if config.get("subagents", True):
                 agent.enable_delegation(helper_model(config, config.get("subagent_model")),
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))
+            # Migrate before ask() can compact away the legacy call identity.
+            live.messages = agent.recover(live.messages)
             live.agent, live.client, live.connections = agent, client, connections
             yield live
     finally:
         if google:
             await google.http.aclose()
+
+
+@asynccontextmanager
+async def open_session(config, base, name, approve, **options):
+    """Build the agent for one session, with every source and safeguard attached, and close it after.
+
+    The command line and the web interface both go through here, so they behave the same. The
+    session's run journal is opened first and holds its single-writer lock until the session closes:
+    a second terminal or web page on the same session is refused, not raced.
+    """
+    try:
+        journal = open_journal(base, name)
+    except SessionBusy as busy:
+        raise UserError(str(busy)) from None
+    try:
+        async with _open_session(config, base, name, approve, journal=journal, **options) as live:
+            yield live
+    finally:
+        journal.close()
+
+
+GOOGLE_WRITES = tuple(name for name in WRITE_TOOL_NAMES if name != "google_action_status")
+
+
+def google_reconciler(base):
+    """What the Google action store records for an interrupted Google write, by its action_id.
+
+    That store is the authority for Google writes; the run journal only points to it.
+    """
+    path = state_dir(base) / "google-actions.sqlite"
+
+    def reconcile(name, arguments):
+        if name not in GOOGLE_WRITES or not isinstance(arguments, dict) or not arguments.get("action_id"):
+            return None
+        from .google import GoogleError
+        from .google_actions import ActionStore
+
+        action_id = arguments["action_id"]
+        if not path.exists():
+            return f"No Google action record exists for action_id {action_id!r}."
+        try:
+            record = ActionStore(path).status(action_id)
+        except GoogleError as exc:
+            return f"Google action record for action_id {action_id!r}: {exc}."
+        return (f"The Google action record for action_id {action_id!r} says state {record['state']!r}. "
+                "Check it with google_action_status and reuse the same action_id; never create a new one.")
+
+    return reconcile
+
+
+def google_settled(base):
+    """Whether the Google action store shows a known outcome for an action_id, read-only.
+
+    No record means the write never reached Google (the record is made before any request), and
+    'prepared', 'succeeded' or 'rejected' are known. 'executing', 'unknown' and 'needs_review' are not:
+    while one of those stands, a Google write under a different action_id is refused.
+    """
+    path = state_dir(base) / "google-actions.sqlite"
+
+    def settled(name, action_id):
+        if not action_id:
+            return False
+        if not path.exists():
+            return True
+        from .google import GoogleError
+        from .google_actions import ActionStore
+
+        try:
+            state = ActionStore(path).status(action_id)["state"]
+        except GoogleError:
+            return True  # no record of this action_id
+        return state in ("prepared", "succeeded", "rejected")
+
+    return settled
+
+
+def open_journal(base, name, lock=True):
+    return RunJournal(state_dir(base) / "run-journal.sqlite", name, lock=lock,
+                      reconcile=google_reconciler(base), managed=GOOGLE_WRITES,
+                      reference=lambda tool, arguments: arguments.get("action_id") if isinstance(arguments, dict) else None,
+                      settled=google_settled(base))
+
+
+def recovery_command(args, base):
+    """Show calls whose outcome is unknown, or release one after the user has inspected it."""
+    if args.session and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.session):
+        raise UserError("Session name must contain only letters, digits, underscores or hyphens")
+    path = state_dir(base) / "run-journal.sqlite"
+    if args.action == "resolve":
+        if not (args.session and args.call and args.binding):
+            raise UserError("Give the exact --session, --call and --binding shown by `atrm recovery`.")
+        if not path.exists():
+            raise UserError("There is no run journal yet, so there is nothing to resolve.")
+        journal = open_journal(base, args.session, lock=False)
+        try:
+            run_id = journal.resolve(args.call, args.binding, args.run)
+        except LookupError as exc:
+            raise UserError(str(exc)) from None
+        print(f"Released call {args.call} (run {run_id}) in session {args.session}. Its outcome is still "
+              "unknown; the tool can run again, with the usual approval.")
+        return 0
+    if not path.exists():
+        print("No interrupted calls with an unknown outcome.")
+        return 0
+    journal = open_journal(base, args.session or "", lock=False)
+    rows = journal.status(args.session, everything=args.all)
+    for row in rows:
+        kind = "changes or sends" if row["side_effect"] else "read-only"
+        released = f"  [{row['resolution']}]" if row["resolution"] else ""
+        print(f"[{row['session']}] {row['tool']} ({kind}), outcome unknown{released}")
+        print(f"    run {row['run']}  call {row['call_id']}")
+        print(f"    binding {row['binding']}")
+        print(f"    started {datetime.fromtimestamp(row['created']):%Y-%m-%d %H:%M:%S}")
+    if not rows:
+        print("No interrupted calls with an unknown outcome.")
+    elif any(r["side_effect"] and not r["resolution"] for r in rows):
+        print("A call that changes or sends something blocks further writes in its session until you check "
+              "whether it took effect and run: atrm recovery resolve --session S --call ID --binding HASH")
+    return 0
 
 
 async def run(args):
@@ -837,6 +961,8 @@ async def run(args):
     config, base = load_config(args.config)
     if args.command == "memory":
         return memory_command(args, base)
+    if args.command == "recovery":
+        return recovery_command(args, base)
     if args.command == "ui":
         need_key(base, config)
         try:
@@ -928,6 +1054,14 @@ def main(argv=None):
     web.add_argument("--port", type=int, default=8765)
     web.add_argument("--no-open", action="store_true", help="do not open a browser window")
     web.add_argument("--dev", action="store_true", help="for working on the interface: allow the Vite dev server")
+    recovery = sub.add_parser("recovery", help="Show interrupted tool calls whose outcome is unknown, "
+                                                "or release one after checking it")
+    recovery.add_argument("action", nargs="?", default="status", choices=["status", "resolve"])
+    recovery.add_argument("--session", help="only this session (required to resolve)")
+    recovery.add_argument("--call", help="the exact call id to resolve")
+    recovery.add_argument("--binding", help="the exact binding hash shown by `atrm recovery`")
+    recovery.add_argument("--run", help="the run id, when the same call appears in more than one run")
+    recovery.add_argument("--all", action="store_true", help="include calls already released")
     actions = sub.add_parser("actions", help="Show the record of actions that changed or sent something")
     actions.add_argument("--count", type=int, default=20)
     plan = sub.add_parser("context", help="Show what would be sent for a task, without calling the model")

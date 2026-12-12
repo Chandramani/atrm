@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .context import ContextBuilder, ResultGate, mark_untrusted, select_tools
+from .run_journal import UNKNOWN, trailing_calls
 from .safety import QUARANTINE, QUESTION, clean_invisible, quarantined, veil
 from .tools import Registry, Tool, encode_result, object_schema
 
@@ -131,19 +132,17 @@ STOPPED = {
 
 
 def repair(messages):
-    """Make a saved history valid to send again.
+    """Make a saved history valid to send again, when there is no run journal to consult.
 
-    A run that was interrupted can end on tool calls with no results. Each gets a result saying
-    so, which keeps the history append-only.
+    A run that was interrupted can end on tool calls with no results. Without a record of what
+    happened, nothing is known about them: each gets a result saying its outcome is unknown, which
+    keeps the history append-only and does not claim the call never ran. A run journal
+    (run_journal.RunJournal.recover) can say more.
     """
-    if not messages or messages[-1]["role"] != "assistant":
-        return messages
-    content = messages[-1]["content"]
-    calls = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+    calls = trailing_calls(messages)
     if calls:
         messages.append({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": call["id"], "is_error": True,
-             "content": "Interrupted before this ran. It did not complete."}
+            {"type": "tool_result", "tool_use_id": call["id"], "is_error": True, "content": UNKNOWN}
             for call in calls
         ]})
     return messages
@@ -223,7 +222,8 @@ class Agent:
                  context="", on_event=None, today=None, memory=(), memory_budget=1500,
                  system_budget=8000, scratchpad=None, offload_chars=8000, compact_at=0,
                  max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM,
-                 quarantine="off", reader_model=None, vault=None, observe=None, presenting="", quarantine_system=None):
+                 quarantine="off", reader_model=None, vault=None, observe=None, presenting="", quarantine_system=None,
+                 journal=None):
         self.client, self.model, self.registry = client, model, registry
         self.skills, self.max_steps, self.max_tokens = skills, max_steps, max_tokens
         self.context = context
@@ -249,6 +249,53 @@ class Agent:
         self.usage = Usage()
         self.delegations = 0
         self._systems = {}
+        # Optional run_journal.RunJournal: per-call receipts that survive an interruption. Without
+        # one, an interrupted history is closed with honest "outcome unknown" results.
+        self.journal = journal
+        self._batch = None
+        self._unsettled = set()  # ids of calls whose handler started and then failed
+        if journal is not None:
+            registry.before_dispatch = self._dispatching
+            registry.after_unsettled = self._unsettled_call
+
+    def _dispatching(self, name, arguments):
+        """The registry is about to start a handler: mark the call as possibly having had effect."""
+        call_id = CURRENT_CALL.get()
+        if self._batch is not None and call_id:
+            self.journal.dispatched(self._batch, call_id)
+
+    def _unsettled_call(self, name, arguments):
+        """A started handler failed: its error is observed, its effect is not known."""
+        call_id = CURRENT_CALL.get()
+        if call_id:
+            self._unsettled.add(call_id)
+
+    def side_effect(self, name):
+        """Whether a tool can change something or send something."""
+        tool = self.registry.tools.get(name)
+        return tool is None or bool(tool.requires_approval or tool.network)
+
+    def recover(self, messages):
+        """Close an interrupted history: from the journal when there is one, honestly otherwise."""
+        if self.journal is None:
+            return repair(messages)
+        return self.journal.recover(messages, self.registry.taint, self.side_effect)
+
+    def guard(self, call):
+        """A refusal when this side-effecting call could repeat an earlier one whose outcome is
+        unknown, or None. Checked before any approval is asked for."""
+        if self.journal is None or not self.side_effect(call["name"]):
+            return None
+        earlier = self.journal.blocking(call["name"], exclude_run=self._batch[0] if self._batch else None,
+                                        arguments=call["input"])
+        if not earlier:
+            return None
+        return {"error": f"Not run: an earlier {earlier['tool']} call in this session (call {earlier['call_id']}) "
+                         "has an unknown outcome: no observation was recorded, or it was interrupted or failed. "
+                         "Its outcome is unknown. It may already "
+                         "have taken effect. Do not retry it another way; tell the user to inspect it with "
+                         f"`atrm recovery --session {self.journal.session}` and resolve it before {call['name']} "
+                         "can run."}
 
     def system(self, skill=None):
         """The system prompt, built to a budget. It is built once per skill and reused, so the
@@ -441,7 +488,8 @@ class Agent:
         CURRENT_CALL.set(call["id"])
         taint = self.registry.taint
         before, strict_before = taint.touches, taint.strict
-        result = await self.registry.execute(call["name"], call["input"])
+        refusal = self.guard(call)
+        result = refusal or await self.registry.execute(call["name"], call["input"])
         failed = isinstance(result, dict) and "error" in result
         outside = taint.touches > before  # server errors can carry outside instructions too
         raw, extra = encode_result(result), []
@@ -459,13 +507,20 @@ class Agent:
         if outside:
             text = mark_untrusted(text, call["name"])
             note = " · ".join(filter(None, [note, *extra, "outside content"]))
+        block = {"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": failed}
+        if self.journal is not None and self._batch is not None:
+            # Durable before the next call starts, and for each sub-agent as it finishes.
+            self.journal.confirm(self._batch, call["id"], block, outside, taint.source if outside else None,
+                                 effect_unknown=call["id"] in self._unsettled)
         self.on_event("result", call["name"], result, "", note)
         self.observe({"type": "tool_end", "id": call["id"], "name": call["name"], "content": text,
                       "failed": failed, "note": note, "outside": outside})
-        return {"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": failed}
+        return block
 
     async def run(self, task, messages=None, skill=None, on_step=None):
-        messages = repair(list(messages or []))
+        messages = self.recover(list(messages or []))
+        run_id = self.journal.new_run() if self.journal is not None else None
+        self._batch = None
         # While a skill that names its tools is running, nothing else can be called.
         self.registry.scope = self.skills[skill].get("tools") if skill else None
         system, tools = self.system(skill), self.tools_for(task, skill)
@@ -503,6 +558,9 @@ class Agent:
                 self.observe({"type": "text", "text": text, "final": True})
                 return Run(text, messages, status, step, usage)
             messages.append({"role": "assistant", "content": blocks})
+            if self.journal is not None:
+                # Recorded before anything runs: a call still "admitted" later provably never started.
+                self._batch = self.journal.admit(run_id, task, step, calls, self.side_effect)
             if on_step:
                 on_step(messages, usage)  # save before acting: a run stopped at an approval keeps the request
             if text.strip():
