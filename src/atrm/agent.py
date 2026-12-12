@@ -8,6 +8,7 @@ from .context import ContextBuilder, ResultGate, mark_untrusted, select_tools
 from .run_journal import UNKNOWN, trailing_calls
 from .safety import QUARANTINE, QUESTION, clean_invisible, quarantined, veil
 from .tools import Registry, Tool, encode_result, object_schema
+from .verification import VerificationResult, verify
 
 CURRENT_CALL = contextvars.ContextVar("current_call", default=None)  # the tool call being executed
 
@@ -120,6 +121,7 @@ class Run:
     status: str  # "done", "step_limit" or "stopped"
     steps: int = 0
     usage: Usage = field(default_factory=Usage)
+    verification: VerificationResult = field(default_factory=VerificationResult)
 
 
 STOPPED = {
@@ -517,7 +519,7 @@ class Agent:
                       "failed": failed, "note": note, "outside": outside})
         return block
 
-    async def run(self, task, messages=None, skill=None, on_step=None):
+    async def run(self, task, messages=None, skill=None, on_step=None, *, completion=None):
         messages = self.recover(list(messages or []))
         run_id = self.journal.new_run() if self.journal is not None else None
         self._batch = None
@@ -556,7 +558,7 @@ class Agent:
                 messages.append({"role": "assistant",
                                  "content": blocks or [{"type": "text", "text": text}]})
                 self.observe({"type": "text", "text": text, "final": True})
-                return Run(text, messages, status, step, usage)
+                return Run(text, messages, status, step, usage, verify(completion))
             messages.append({"role": "assistant", "content": blocks})
             if self.journal is not None:
                 # Recorded before anything runs: a call still "admitted" later provably never started.
@@ -596,4 +598,4 @@ class Agent:
                     on_step(messages, usage)
         answer = "Stopped at the step limit. Completed actions remain in the conversation."
         messages.append({"role": "assistant", "content": [{"type": "text", "text": answer}]})
-        return Run(answer, messages, "step_limit", self.max_steps, usage)
+        return Run(answer, messages, "step_limit", self.max_steps, usage, verify(completion))

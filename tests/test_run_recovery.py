@@ -809,6 +809,7 @@ REJECTIONS = {
     "edit_nonunique_old_text": ("edit_file", {"path": "a.md", "old_text": "same", "new_text": "x"},
                                 "ValueError: old_text must match exactly once; it matches 2 times"),
     "edit_missing_target": ("edit_file", {"path": "missing.md", "old_text": "a", "new_text": "b"}, None),
+    "edit_undecodable_target": ("edit_file", {"path": "binary.md", "old_text": "a", "new_text": "b"}, None),
     "write_path_escape": ("write_file", {"path": "../escaped/out.md", "content": "x"},
                           "ValueError: Path escapes workspace"),
     "append_hidden_path": ("append_file", {"path": ".hidden/out.md", "content": "x"},
@@ -829,6 +830,7 @@ async def test_a_builtin_pre_write_rejection_is_settled_and_a_later_write_runs(t
     tool, arguments, expected = REJECTIONS[case]
     registry = registry_with(tmp_path)
     (tmp_path / "ws" / "a.md").write_text("same unique same")
+    (tmp_path / "ws" / "binary.md").write_bytes(b"a\xff\xfe a")      # not UTF-8: the read precondition fails
     before = tree(tmp_path)
     journal = journal_for(tmp_path)
     model = fake_client(response([call(tool, arguments, "e1")], "tool_use"),
@@ -838,8 +840,10 @@ async def test_a_builtin_pre_write_rejection_is_settled_and_a_later_write_runs(t
     [rejected], [later] = run.messages[2]["content"], run.messages[4]["content"]
     observed = json.loads(rejected["content"])["error"]
     assert rejected["is_error"] and observed == (expected or observed)
-    if expected is None:
+    if case == "edit_missing_target":
         assert observed.startswith("FileNotFoundError: ")              # the exact OS error text is kept
+    elif case == "edit_undecodable_target":
+        assert observed.startswith("UnicodeDecodeError: ") and "can't decode byte 0xff" in observed
     assert not later["is_error"] and later["content"] == json.dumps({"written": "b.md"})
     after = tree(tmp_path)
     assert after.pop("ws/b.md") == b"later" and after == before       # the rejection changed nothing
@@ -955,3 +959,60 @@ async def test_old_generic_edit_errors_stay_unknown_after_reopen(tmp_path):
             [row] = fresh.status("s")
             assert (row["call_id"], row["effect"]) == ("e1", "unknown")
             assert fresh.blocking("write_file", arguments={"path": "b.md", "content": "x"})["call_id"] == "e1"
+
+
+@pytest.mark.parametrize("verdict", ["verified", "failed"])
+@pytest.mark.parametrize("outcome", ["settled_rejection", "unknown_write"])
+async def test_completion_verification_is_separate_from_journal_outcomes(tmp_path, outcome, verdict):
+    """With both a journal and a completion check, acceptance is only the host checker's result:
+    a settled rejection is not acceptance, and a verified result never releases an unknown write."""
+    from atrm.verification import CompletionCheck, VerificationResult
+
+    registry = registry_with(tmp_path)
+    target = tmp_path / "ws" / "a.md"
+    target.write_text("old text")
+
+    async def write_then_raise(arguments):
+        target.write_text("partial")
+        raise OSError("disk trouble")
+
+    if outcome == "unknown_write":
+        registry.tools["write_file"].handler = write_then_raise
+        first = call("write_file", {"path": "a.md", "content": "new"}, "w1")
+    else:
+        first = call("edit_file", {"path": "a.md", "old_text": "absent", "new_text": "x"}, "w1")
+    checks = []
+
+    def checker(contract):
+        checks.append(contract)
+        return VerificationResult(verdict, "Host inspected a.md", {"content": target.read_text()})
+
+    journal = journal_for(tmp_path)
+    model = fake_client(response([first], "tool_use"),
+                        response([call("write_file", {"path": "b.md", "content": "later"}, "w2")], "tool_use"),
+                        response([text("All verified, effect: none.")]))
+    run = await Agent(model, "m", registry, {}, journal=journal).run(
+        "go", completion=CompletionCheck.bind({"artifact": "a.md"}, checker))
+    [original], [later] = run.messages[2]["content"], run.messages[4]["content"]
+    assert original["is_error"]
+    assert run.status == "done" and run.answer == "All verified, effect: none."   # model termination
+    assert run.verification.status == verdict and checks == [{"artifact": "a.md"}]  # checker's own result
+    assert model.messages.create.await_count == 3                                  # no extra model calls
+    if outcome == "settled_rejection":
+        assert target.read_text() == "old text"
+        assert not later["is_error"] and (tmp_path / "ws" / "b.md").read_text() == "later"
+        assert journal.status("s") == [] and journal.blocking("write_file") is None
+    else:
+        assert later["is_error"] and "outcome is unknown" in later["content"] and "w1" in later["content"]
+        assert not (tmp_path / "ws" / "b.md").exists()
+        [row] = journal.status("s")
+        assert (row["call_id"], row["state"], row["effect"]) == ("w1", "confirmed", "unknown")
+    journal.close()
+    with journal_for(tmp_path) as fresh:                    # nothing is replayed or released on reopen
+        assert fresh.outcomes(run.messages[:2])[0] == [original]
+        if outcome == "unknown_write":
+            assert fresh.blocking("write_file")["call_id"] == "w1"
+            assert target.read_text() == "partial"
+        else:
+            assert fresh.blocking("write_file") is None
+    assert len(checks) == 1
