@@ -124,6 +124,7 @@ class Registry:
         # Called with (name, arguments) when a started handler raises, times out or returns an error.
         # The error becomes the observed result, but it is not evidence that nothing happened.
         self.after_unsettled = None
+        self.revisions = None  # the workspace's LocalRevisions, once local tools are added
 
     def add(self, tool):
         if tool.name in self.tools:
@@ -267,6 +268,7 @@ def local_tools(registry, workspace, untrusted_paths=(), *, require_revisions=Fa
     outside_folders = [str(folder).strip("/") for folder in untrusted_paths if str(folder).strip("/")]
 
     revisions = LocalRevisions(root, lambda: registry.scope)
+    registry.revisions = revisions  # how a sub-agent's local sources are rechecked later
     safe = revisions.path
 
     taint = registry.taint

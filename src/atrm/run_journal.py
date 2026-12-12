@@ -260,11 +260,14 @@ class RunJournal:
                               (self.session, latest["run"], latest["step"])).fetchall()
         return {row["call_id"]: dict(row) for row in rows}
 
-    def outcomes(self, messages):
+    def outcomes(self, messages, resolve=None):
         """(result blocks for the trailing unanswered batch, outside sources they carry). Read-only.
 
         Confirmed calls get their stored block unchanged; calls known never to have started get
         NOT_RUN; everything else, including a history with no record at all, is unknown.
+        `resolve(call, row)`, for a call whose handler started without a receipt here, may return
+        (block, outside source or None) from another durable record (a sub-agent job's receipt), or
+        an extra note for the unknown result, or None.
         """
         calls = trailing_calls(messages)
         if not calls:
@@ -284,6 +287,16 @@ class RunJournal:
             if bound and row["state"] == "admitted":
                 blocks.append({"type": "tool_result", "tool_use_id": call["id"], "is_error": True, "content": NOT_RUN})
                 continue
+            if bound and row["state"] == "dispatched" and resolve is not None:
+                found = resolve(call, row)
+                if isinstance(found, tuple):
+                    blocks.append(found[0])
+                    if found[1]:
+                        sources.append(found[1])
+                    continue
+                if isinstance(found, str):
+                    blocks.append(unknown_block(call["id"], found))
+                    continue
             blocks.append(unknown_block(call["id"], self._reconciled(call["name"], call["input"])))
         return blocks, sources
 
@@ -334,12 +347,12 @@ class RunJournal:
                                 int(bool(side_effect(call["name"])) if side_effect else True), now, now,
                                 self._reference(call["name"], call["input"])))
 
-    def recover(self, messages, taint=None, side_effect=None):
+    def recover(self, messages, taint=None, side_effect=None, resolve=None):
         """Close a trailing unanswered batch with one complete result message. Earlier messages are
         never changed. Outside content in a recovered result re-taints the session; nothing here
         clears taint or grants approval."""
         self.migrate_legacy(messages, side_effect)
-        blocks, sources = self.outcomes(messages)
+        blocks, sources = self.outcomes(messages, resolve)
         if blocks:
             messages.append({"role": "user", "content": blocks})
         restore_taint(taint, sources)
