@@ -11,7 +11,7 @@ import json
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -32,10 +32,11 @@ def stable_json(value):
 
 
 class ActionStore:
-    def __init__(self, path, clock=time.time, *, workspace=None, require_grants=False):
+    def __init__(self, path, clock=time.time, *, workspace=None, require_grants=False, operations=None):
         self.path, self.clock = Path(path), clock
         self.workspace = hashlib.sha256(str(Path(workspace).resolve() if workspace is not None else self.path.parent.resolve()).encode()).hexdigest()
         self.require_grants = require_grants
+        self.operations = operations
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self.tx() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS actions (
@@ -154,6 +155,13 @@ class ActionStore:
         return self.grant_status(identifier)
 
     def claim(self, identifier):
+        action = self.action(identifier)
+        guard = (self.operations.admission('Google write')
+                 if self.operations is not None and action['state'] == 'prepared' else nullcontext())
+        with guard:
+            return self._claim(identifier)
+
+    def _claim(self, identifier):
         with self.tx() as db:
             row = dict(db.execute("SELECT * FROM actions WHERE id=?", (identifier,)).fetchone())
             if row["state"] == "executing" and row["lease"] <= self.clock():
@@ -217,8 +225,8 @@ def validate_event(args):
     return body
 
 
-def google_write_tools(registry, google, path, services, folders=(), *, require_grants=False, workspace=None):
-    store = ActionStore(path, workspace=workspace, require_grants=require_grants)
+def google_write_tools(registry, google, path, services, folders=(), *, require_grants=False, workspace=None, operations=None):
+    store = ActionStore(path, workspace=workspace, require_grants=require_grants, operations=operations)
     # Bind existing action IDs to this consented sign-in without storing the token.
     account = hashlib.sha256((google.saved().get("refresh_token") or "").encode()).hexdigest()
     string = {"type": "string", "minLength": 1, "maxLength": 1000}

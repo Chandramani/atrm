@@ -1,0 +1,11 @@
+{"version":"runtime-contracts-v1","cases":[
+{"id":"recovery","contract":"Unknown writes survive reopen and cannot be replayed"},
+{"id":"completion","contract":"Model termination does not override failed host acceptance"},
+{"id":"revision","contract":"Stale local revision is rejected before changing user data"},
+{"id":"budget","contract":"A reopened request budget cannot refill allowance"},
+{"id":"memory","contract":"Corrected/deleted memory and source claims cannot restore standing authority"},
+{"id":"grants","contract":"Revoked uncertain creates reconcile read-only without another write"},
+{"id":"child","contract":"Completed readonly child receipt reuses current source evidence without a request"},
+{"id":"step_profile","contract":"The supported max_steps profile completes a fixed two-request task"},
+{"id":"unsupported","contract":"Unsupported remote freshness is reported as unverifiable, never fresh"}
+]}

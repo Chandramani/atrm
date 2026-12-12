@@ -145,3 +145,12 @@ A [ten-episode live development pilot](evals/meeting_review/quality/results/pilo
 is recorded; semantic review remains pending. No new reserved set is claimed.
 
 MIT licensed.
+
+### Memory, exact action grants and local runtime contracts
+
+Memory now supports provenance, generations, expiry and current prompt views; see
+[Memory and context](docs/memory-and-context.md). Opt-in exact Google action approvals and
+revocation are described in [Action grants](docs/action-grants.md).
+[Local operations](docs/local-operations.md) covers offline runtime contracts, receipt diagnosis,
+pause/resume and explicitly reviewed bounded loop profiles. All evaluation providers are scripted;
+no credentials or paid provider calls are needed for `atrm ops eval`.
