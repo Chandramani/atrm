@@ -503,7 +503,7 @@ TOOL_NAMES = ("gmail_search", "gmail_read", "gmail_thread", "calendar_events", "
 
 
 def google_tools(registry, google, services, gmail_query="", drive_folders=(), action_path=None, *,
-                 require_grants=False, workspace=None):
+                 require_grants=False, workspace=None, operations=None):
     """Register the read tools for the services the sign-in covers. Returns their names."""
     before = set(registry.tools)
     options = {"gmail": {"scope": gmail_query}, "calendar": {}, "drive": {"folders": tuple(drive_folders)}}
@@ -514,5 +514,5 @@ def google_tools(registry, google, services, gmail_query="", drive_folders=(), a
 
         google_write_tools(registry, google, action_path,
                            [name for name in google.writable() if name in services], drive_folders,
-                           require_grants=require_grants, workspace=workspace)
+                           require_grants=require_grants, workspace=workspace, operations=operations)
     return sorted(set(registry.tools) - before)

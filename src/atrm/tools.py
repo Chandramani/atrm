@@ -4,6 +4,7 @@ import io
 import json
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -144,6 +145,7 @@ class Registry:
         # Handlers registered by local_tools whose RejectedBeforeWrite is known to precede any user-data write.
         self._rejects_before_write = set()
         self.source_observations = []
+        self.operations = None
 
     def add(self, tool):
         if tool.name in self.tools:
@@ -229,9 +231,12 @@ class Registry:
                 self.log(name, arguments, decision, tainted, reasons)
                 if tainted:
                     self.actions_after_untrusted += 1
-            if self.before_dispatch:
-                self.before_dispatch(name, arguments)
-            started = True
+            guard = (self.operations.admission('tool write')
+                     if self.operations is not None and tool.requires_approval else nullcontext())
+            with guard:
+                if self.before_dispatch:
+                    self.before_dispatch(name, arguments)
+                started = True
             async with asyncio.timeout(tool.timeout or self.timeout):
                 # The arguments stay one dict: nothing the model sends can become a keyword
                 # that changes which tool runs.

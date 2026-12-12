@@ -1,6 +1,7 @@
 import asyncio
 import contextvars
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -239,7 +240,7 @@ class Agent:
                  system_budget=8000, scratchpad=None, offload_chars=8000, compact_at=0,
                  max_tools=40, core_tools=(), on_compact=None, base_system=SYSTEM,
                  quarantine="off", reader_model=None, vault=None, observe=None, presenting="", quarantine_system=None,
-                 journal=None, budgets=None, children=None, max_child_attempts=2):
+                 journal=None, budgets=None, children=None, max_child_attempts=2, operations=None):
         self.client, self.model, self.registry = client, model, registry
         self.skills, self.max_steps, self.max_tokens = skills, max_steps, max_tokens
         self.context = context
@@ -269,6 +270,7 @@ class Agent:
         # Optional run_journal.RunJournal: per-call receipts that survive an interruption. Without
         # one, an interrupted history is closed with honest "outcome unknown" results.
         self.journal = journal
+        self.operations = operations
         self._batch = None
         self._unsettled = set()  # ids of calls whose handler started and then failed
         # Optional budget.BudgetLedger: with one, each run gets its own request budget, shared by
@@ -392,7 +394,7 @@ class Agent:
             base_system=SUB_SYSTEM if base_system is None else base_system,
             quarantine=self.quarantine, reader_model=self.reader_model, vault=self.vault,
             observe=lambda event: self.observe({**event, "subagent": number}),
-            quarantine_system=self.quarantine_system,
+            quarantine_system=self.quarantine_system, operations=self.operations,
         )
         worker.sources, worker.kind = [], "subagent"
         return worker
@@ -708,11 +710,13 @@ class Agent:
 
     async def run(self, task, messages=None, skill=None, on_step=None, *, completion=None, budget=None):
         messages = self.recover(list(messages or []))
-        run_id = self.journal.new_run() if self.journal is not None else None
-        # One budget per accepted task, given by the caller (which may already have spent from it
-        # on compaction) or opened here. A sub-agent is handed its parent's.
-        self.budget = budget if budget is not None else (
-            self.budgets.open(run=run_id) if self.budgets is not None else None)
+        guard = self.operations.admission('task') if self.operations is not None else nullcontext()
+        with guard:
+            limit = self.operations.effective_steps(self.max_steps) if self.operations is not None else self.max_steps
+            run_id = self.journal.new_run() if self.journal is not None else None
+            # Helpers/children keep the parent's budget; a new accepted task gets its own.
+            self.budget = budget if budget is not None else (
+                self.budgets.open(run=run_id) if self.budgets is not None else None)
         self.skill = skill
         self._batch = None
         # While a skill that names its tools is running, nothing else can be called.
@@ -724,7 +728,7 @@ class Agent:
         self.registry.history = lambda: messages  # read when an action is reviewed
         gate = ResultGate(self.scratchpad, self.offload_chars, messages)
         messages.append({"role": "user", "content": task})
-        for step in range(1, self.max_steps + 1):
+        for step in range(1, limit + 1):
             system = self.system(skill)
             response = await self._model(
                 self.kind,
@@ -779,7 +783,7 @@ class Agent:
             messages.append({"role": "user", "content": results})
             if on_step:
                 on_step(messages, usage)  # save now: an interrupted run keeps what it did
-            if self.compact_at and usage.context_tokens > self.compact_at and step < self.max_steps:
+            if self.compact_at and usage.context_tokens > self.compact_at and step < limit:
                 # The task has outgrown its budget part-way: summarise and carry on.
                 if self.on_compact:
                     self.on_compact(messages)
@@ -792,4 +796,4 @@ class Agent:
                     on_step(messages, usage)
         answer = "Stopped at the step limit. Completed actions remain in the conversation."
         messages.append({"role": "assistant", "content": [{"type": "text", "text": answer}]})
-        return Run(answer, messages, "step_limit", self.max_steps, usage, verify(completion))
+        return Run(answer, messages, "step_limit", limit, usage, verify(completion))
