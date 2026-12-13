@@ -1,12 +1,20 @@
-# Job search: offline workflow first
+# Job search: saved evidence and bounded collection
 
 ATRM can now take an explicitly saved career profile and source snapshots through
 imports, deduplication, evidence matching, a shortlist and local pipeline decisions.
 The core commands are an implemented **offline workflow**. The additional
 [collection layer](job-collection.md) has tested Himalayas JSON API and scoped Gmail
-adapters behind explicit activation; no live source has been connected or validated
-for this implementation. LinkedIn browser installation/sign-in and hosted MCP
+adapters behind explicit activation. Separate bounded pilots have exercised a
+first Himalayas page and five Gmail alert reads; those runs do not establish
+pagination, recovery, relevance or end-to-end search quality. LinkedIn browser installation/sign-in and hosted MCP
 integration remain separate work.
+
+## Browser workflow
+
+Choose **Job search** in the sidebar for profile editing, source selection, an
+explicit collection preview, evidence-backed shortlists and saved decisions.
+See [the browser walkthrough](job-search-ui.md). Opening the screen is local;
+provider reads require an explicit action and no step calls a model.
 
 ## Run without a model key
 

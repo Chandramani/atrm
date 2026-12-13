@@ -39,7 +39,12 @@ def unavailable_get(status, code):
 
 
 async def collect(args, config, base, workflow):
-    specification = plan(workflow.read(args.plan))
+    return await collect_plan(workflow.read(args.plan), args, config, base, workflow)
+
+
+async def collect_plan(value, args, config, base, workflow):
+    """Shared host entry point for file-based CLI and explicit UI plans."""
+    specification = plan(value)
     if not args.live:
         return {"status": "plan_only", "plan": specification,
                 "network": "disabled; --live is required for source requests; no sign-in is performed"}

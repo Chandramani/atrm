@@ -17,3 +17,8 @@ src/atrm/web/
 anton.toml
 .anton/
 src/son_of_anton/web/
+
+# Local UI test tools and reports
+node_modules
+web/test-results/
+web/playwright-report/

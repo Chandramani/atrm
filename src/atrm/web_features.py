@@ -9,7 +9,8 @@ from .google import GoogleError
 from .google_actions import ActionStore, google_write_tools
 from .jobs.collection import collection_status
 from .jobs.contracts import STAGES
-from .jobs.source_runtime import collect
+from .jobs.source_runtime import collect, collect_plan
+from .jobs.store import Store
 from .jobs.workflow import Workflow
 from .local_ops import LocalOperations
 from .memory import KINDS, MemoryStore
@@ -47,7 +48,36 @@ async def dispatch(area, body, config, base):
     if area == 'jobs':
         workflow = Workflow(state / 'jobs.sqlite', workspace)
         if action == 'status':
-            return {'profile': workflow.profile(), 'pipeline': workflow.pipeline(), 'stages': list(STAGES)}
+            with Store(workflow.database) as store:
+                has_profile = store.db.execute('SELECT 1 FROM current_profile').fetchone() is not None
+            return {'profile': workflow.profile() if has_profile else None,
+                    'pipeline': workflow.pipeline(), 'stages': list(STAGES),
+                    'source_settings': {'gmail_configured': bool(config.get('google')),
+                                        'gmail_query': config.get('google', {}).get('gmail_query', ''),
+                                        'google_services': config.get('google', {}).get('services', ['gmail', 'calendar', 'drive']) if config.get('google') else [],
+                                        'google_write_services': config.get('google', {}).get('write_services', [])}}
+        if action == 'save-profile':
+            if body.get('accepted') is not True:
+                raise ValueError('Explicit acceptance of career profile required')
+            with Store(workflow.database) as store:
+                return store.set_profile(body.get('profile'))
+        if action == 'collect-plan':
+            args = SimpleNamespace(run=field(body, 'run'), live=body.get('live') is True,
+                                   resume=body.get('resume') is True)
+            return await collect_plan(body.get('plan'), args, config, base, workflow)
+        if action == 'gmail-labels':
+            google = cli.google_client(config, base)
+            if google is None:
+                raise ValueError('Connect Google with Gmail read access in Connections first')
+            try:
+                if 'gmail' not in google.services():
+                    raise ValueError('Saved Gmail read access is required; sign in through Connections')
+                result = await google.get('https://gmail.googleapis.com/gmail/v1/users/me/labels')
+                return {'labels': [{'id': row['id'], 'name': row['name']} for row in result.get('labels', [])]}
+            except Exception:  # noqa: BLE001 - never return credential/provider exception text
+                raise ValueError('Gmail label lookup failed. Check your connection and try again.') from None
+            finally:
+                await google.http.aclose()
         if action == 'profile':
             return workflow.set_profile(field(body, 'file'))
         if action == 'import':

@@ -95,3 +95,70 @@ async def test_runtime_settings_are_allowlisted_validated_and_preserve_comments(
         assert result.status_code == 200 and result.json()['max_steps'] == 5
         assert '# retained comment' in config_path.read_text()
         assert (await client.get('/api/runtime-settings')).json()['require_local_revisions'] is True
+
+
+async def test_guided_jobs_empty_profile_acceptance_and_decision_persistence(tmp_path):
+    """Fresh UI works before onboarding; invalid edits cannot overwrite accepted data."""
+    from unittest.mock import patch
+
+    from atrm.web_features import dispatch
+    config = {'model': 'unused'}
+    status = await dispatch('jobs', {'action': 'status'}, config, tmp_path)
+    assert status['profile'] is None and status['pipeline']['jobs'] == []
+    career = {'target_titles': ['Python Engineer'], 'required': {'countries': ['India']},
+              'evidence': [{'id': 'python', 'text': 'Built Python tools', 'terms': ['Python']}]}
+    import pytest
+    with pytest.raises(ValueError, match='acceptance'):
+        await dispatch('jobs', {'action': 'save-profile', 'profile': career}, config, tmp_path)
+    saved = await dispatch('jobs', {'action': 'save-profile', 'profile': career, 'accepted': True}, config, tmp_path)
+    with pytest.raises(ValueError):
+        await dispatch('jobs', {'action': 'save-profile', 'profile': {**career, 'required': {'secret': True}}, 'accepted': True}, config, tmp_path)
+    assert (await dispatch('jobs', {'action': 'status'}, config, tmp_path))['profile'] == saved
+    plan = {'version': 1, 'sources': [{'id': 'h', 'adapter': 'himalayas', 'query': {'keyword': 'Python'}}]}
+    with patch('atrm.cli.google_client', side_effect=AssertionError('No credential reads')), patch('httpx2.AsyncClient', side_effect=AssertionError('No network clients')):
+        preview = await dispatch('jobs', {'action': 'collect-plan', 'plan': plan, 'run': 'preview'}, config, tmp_path)
+    assert preview['status'] == 'plan_only'
+    # Import the existing authored demo and retain decisions across a fresh status read.
+    demo(tmp_path / 'demo')
+    base = tmp_path / 'demo'
+    report = await dispatch('jobs', {'action': 'shortlist'}, config, base)
+    job = report['jobs'][0]
+    await dispatch('jobs', {'action': 'mark', 'id': job['id'], 'stage': 'rejected', 'reason': 'Authored decision'}, config, base)
+    status = await dispatch('jobs', {'action': 'status'}, config, base)
+    assert next(j for j in status['pipeline']['jobs'] if j['id'] == job['id'])['reason'] == 'Authored decision'
+    assert job['id'] not in [j['id'] for j in (await dispatch('jobs', {'action': 'shortlist'}, config, base))['jobs']]
+
+
+async def test_guided_jobs_collect_reuses_runtime_with_mocked_sources(tmp_path):
+    from unittest.mock import AsyncMock, patch
+
+    from atrm.web_features import dispatch
+    plan = {'version': 1, 'sources': [{'id': 'h', 'adapter': 'himalayas', 'query': {'keyword': 'Python'}}],
+            'limits': {'requests': 2, 'pages': 2, 'records': 10}}
+    payload = {'jobs': [{'guid': 'authored-job', 'title': 'Python Engineer', 'companyName': 'Authored',
+                         'description': 'Python tools', 'applicationLink': 'https://example.invalid/apply'}]}
+    get = AsyncMock(side_effect=[payload, {'jobs': []}])
+    with patch('atrm.jobs.source_runtime.himalayas_get', get):
+        result = await dispatch('jobs', {'action': 'collect-plan', 'plan': plan, 'run': 'ui-run', 'live': True}, {'model': 'unused'}, tmp_path)
+    assert result['status'] == 'finished' and result['requests'] == 2
+    assert (await dispatch('jobs', {'action': 'collection-status', 'run': 'ui-run'}, {}, tmp_path)) == result
+    with patch('atrm.jobs.source_runtime.himalayas_get', side_effect=AssertionError('Finished run must not refetch')):
+        again = await dispatch('jobs', {'action': 'collect-plan', 'plan': plan, 'run': 'ui-run', 'live': True, 'resume': True}, {}, tmp_path)
+    assert again == result
+
+
+async def test_guided_gmail_labels_are_explicit_scoped_and_close_client(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock, patch
+
+    from atrm.web_features import dispatch
+    google = SimpleNamespace(services=Mock(return_value=['gmail']),
+                             get=AsyncMock(return_value={'labels': [{'id': 'L1', 'name': 'Authored alerts'}]}),
+                             http=SimpleNamespace(aclose=AsyncMock()))
+    with patch('atrm.cli.google_client', return_value=google) as make:
+        await dispatch('jobs', {'action': 'status'}, {}, tmp_path)
+        make.assert_not_called()
+        labels = await dispatch('jobs', {'action': 'gmail-labels'}, {}, tmp_path)
+    assert labels == {'labels': [{'id': 'L1', 'name': 'Authored alerts'}]}
+    google.get.assert_awaited_once_with('https://gmail.googleapis.com/gmail/v1/users/me/labels')
+    google.http.aclose.assert_awaited_once()

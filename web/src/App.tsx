@@ -15,6 +15,7 @@ import { Google, type GoogleStatus } from "./google";
 import { Model, type ModelStatus } from "./model";
 import { type Skill, Skills } from "./skills";
 import { RuntimeSettings } from "./runtime-settings";
+import { JobsPanel } from "./jobs";
 import { WorkspacePanel } from "./workspace";
 import { applyTheme } from "./theme";
 
@@ -449,7 +450,8 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
         <button className="atrm-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
       </div>
       {view === "skills" ? <Skills skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
-      {["jobs", "memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
+      {view === "jobs" ? <JobsPanel call={call} onChange={onChange} /> : null}
+      {["memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
       {view === "connections" ? (
         <>
           <Google status={info.google_status} call={call} onChange={onChange} />
