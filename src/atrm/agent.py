@@ -204,7 +204,8 @@ async def send(client, budget, kind, **request):
 
 
 # Tools a sub-agent never gets, even when they neither ask nor send.
-NOT_FOR_CHILDREN = ("delegate", "save_note", "present", "drawing_guide")
+NOT_FOR_CHILDREN = ("delegate", "save_note", "present", "drawing_guide",
+                    "memory_inspect", "recovery_inspect", "recovery_review")
 
 
 async def compact(client, model, messages, notes=None, keep_recent=2, usage=None, budget=None):
