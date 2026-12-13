@@ -41,7 +41,7 @@ provider = "anthropic"             # or "openai" or "gemini", with that provider
 # (model "sonnet", "opus" or "haiku") or engine = "codex" (a ChatGPT model). `atrm init --engine ...` sets this.
 model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
-skills_dir = "skills"              # your own skills; four are built in
+skills_dir = "skills"              # your own skills; bundled workflows are available
 max_steps = 20                     # model turns per task, 1 to 100
 max_tokens = 16000                 # longest single reply
 
@@ -931,6 +931,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
             if config.get("subagents", True):
                 agent.enable_delegation(helper_model(config, config.get("subagent_model")),
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))
+            from .skill_tools import skill_tools
+            skill_tools(registry, base / config.get("skills_dir", "skills"), state_dir(base) / "skill-drafts.sqlite")
             # Migrate before ask() can compact away the legacy call identity.
             live.messages = agent.recover(live.messages)
             live.agent, live.client, live.connections = agent, client, connections

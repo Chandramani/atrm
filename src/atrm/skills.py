@@ -1,4 +1,8 @@
+import hashlib
+import os
 import re
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -65,22 +69,71 @@ def clean_skill(given):
     return name, f"---\n{front}\n---\n{instructions}\n"
 
 
-def save_skill(directory, name, text):
-    """Write one of the user's own skills. One with a built-in skill's name replaces it."""
-    folder = Path(directory) / name
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "SKILL.md").write_text(text)
+_UNSET = object()
+
+
+@contextmanager
+def skill_lock(directory):
+    """Serialize cooperating local editors; not fencing against arbitrary filesystem edits."""
+    import fcntl
+
+    root = Path(directory)
+    if root.is_symlink():
+        raise SkillError('Skill directory cannot be a symbolic link')
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = root / '.skills.lock'
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, 'a') as stream:
+        os.chmod(stream.name, 0o600)
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(stream, fcntl.LOCK_UN)
+
+
+def skill_revision(directory, name):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', name):
+        raise SkillError('Invalid skill name')
+    root = Path(directory)
+    target = root / name / 'SKILL.md'
+    if root.is_symlink() or target.parent.is_symlink() or target.is_symlink():
+        raise SkillError('Skill paths cannot be symbolic links')
+    path = target if target.is_file() else BUILTIN / name / 'SKILL.md'
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def save_skill(directory, name, text, *, expected_revision=_UNSET):
+    """Same editor backend, now atomic and optionally bound to an inspected base."""
+    with skill_lock(directory):
+        current = skill_revision(directory, name)
+        if expected_revision is not _UNSET and current != expected_revision:
+            raise SkillError('Skill changed after drafting; inspect and prepare a new draft')
+        folder = Path(directory) / name
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(prefix='.skill-', dir=folder)
+        try:
+            with os.fdopen(fd, 'w') as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, folder / 'SKILL.md')
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
 
 def remove_skill(directory, name):
-    """Delete one of the user's own skills. Returns whether it was there. Built-in skills stay."""
-    if not re.fullmatch(r"[a-z0-9-]+", name):
+    """Remove a user override; built-in skills remain available."""
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', name):
         return False
-    folder = Path(directory) / name
-    path = folder / "SKILL.md"
-    if not path.is_file():
-        return False
-    path.unlink()
-    if not any(folder.iterdir()):  # other files the user kept beside it are left alone
-        folder.rmdir()
-    return True
+    with skill_lock(directory):
+        skill_revision(directory, name)
+        folder = Path(directory) / name
+        path = folder / 'SKILL.md'
+        if not path.is_file():
+            return False
+        path.unlink()
+        if not any(folder.iterdir()):
+            folder.rmdir()
+        return True

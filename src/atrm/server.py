@@ -846,6 +846,13 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
         return JSONResponse({"skills": skill_list()})
 
     @guarded
+    async def skill_refresh(request):
+        # Explicit user action after installation; never reload a working task.
+        current = threads.get(request.query_params.get('thread', ''))
+        waiting = [current.name] if current is not None and not await current.reload() else []
+        return JSONResponse({'skills': skill_list(), 'waiting_sessions': waiting})
+
+    @guarded
     async def skill_remove(request):
         if not skills.remove_skill(skills_folder(), request.path_params["name"]):
             raise settings.SettingsError("That is not one of your own skills. Built-in skills cannot be deleted, only replaced.")
@@ -953,6 +960,7 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                             Route("/api/runtime-settings", runtime_settings, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/model", model, methods=["GET", "POST", "OPTIONS"]),
                             Route("/api/skills", skill_set, methods=["GET", "POST", "OPTIONS"]),
+                            Route("/api/skills/refresh", skill_refresh, methods=["POST", "OPTIONS"]),
                             Route("/api/skills/{name}", skill_remove, methods=["DELETE", "OPTIONS"]),
                             Route("/api/google", google, methods=["GET", "POST", "DELETE", "OPTIONS"]),
                             Route("/api/google/login", google_sign_in, methods=["POST", "OPTIONS"]),
