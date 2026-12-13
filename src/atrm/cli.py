@@ -844,6 +844,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
 
     operations = LocalOperations(state_dir(base) / 'operations.json', config.get('max_steps', 20))
     registry.operations = operations
+    from .runtime_tools import runtime_tools
+    runtime_tools(registry, config, base)
     google, google_note, google_services = None, "", []
     if "google" in config:
         # Google reads and explicitly opted-in writes. A problem here never stops the run.

@@ -451,7 +451,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
       </div>
       {view === "skills" ? <Skills onChat={() => { setSkill("skill-authoring"); close(); }} skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
       {view === "jobs" ? <JobsPanel call={call} onChange={onChange} onChat={() => { setSkill("job-search"); close(); }} /> : null}
-      {["memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} onChat={view === "memory" || view === "recovery" || view === "grants" ? () => { setSkill(view === "memory" ? "memory-review" : view === "grants" ? "google-actions" : "recovery-review"); close(); } : undefined} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
+      {["memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} onChat={view === "memory" || view === "recovery" || view === "grants" || view === "operations" ? () => { setSkill(view === "memory" ? "memory-review" : view === "grants" ? "google-actions" : view === "operations" ? "runtime-review" : "recovery-review"); close(); } : undefined} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
       {view === "connections" ? (
         <>
           <ConnectionGuideEntry onChat={() => { setSkill("connection-guide"); close(); }} />

@@ -99,7 +99,8 @@ async def dispatch(area, body, config, base):
         raise ValueError('Unsupported jobs action')
     if area == 'operations':
         if action == 'status':
-            return ops.diagnose()
+            from .runtime_tools import RuntimeControls
+            return RuntimeControls(config, base).inspect()
         if action in ('pause', 'resume'):
             return getattr(ops, action)()
         if action == 'eval':
