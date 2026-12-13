@@ -100,3 +100,10 @@ proposes exact memory changes for approval. Recovery chat explains local evidenc
 release and potentially paid retries remain direct user actions. See
 [Memory and recovery through chat](memory-recovery-chat.md) for boundaries and
 offline verification.
+
+## Draft skills through chat
+
+Use **Skills → Draft a skill in chat** to describe a reusable workflow. Review its
+instructions and exact tool scope before approving installation, then deliberately
+choose **Use**. The direct editor remains available, including an explicit warning
+for unrestricted scope. See [Skill authoring through chat](skill-authoring-chat.md).

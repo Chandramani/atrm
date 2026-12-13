@@ -7,9 +7,9 @@ type Draft = { name: string; description: string; instructions: string; tools: s
 
 const EMPTY: Draft = { name: "", description: "", instructions: "", tools: "", existing: false };
 
-export function Skills({ skills, using, use, call, onChange }: {
+export function Skills({ skills, using, use, call, onChange, onChat }: {
   skills: Skill[]; using: string | null; use: (name: string | null) => void;
-  call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void;
+  call: (path: string, method?: string, body?: unknown) => Promise<any>; onChange: () => void; onChat?: () => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState("");
@@ -24,6 +24,7 @@ export function Skills({ skills, using, use, call, onChange }: {
   };
   const save = () => attempt(async () => {
     if (!draft) return;
+    if (!window.confirm(`Save ${draft.name} with ${draft.tools.trim() ? "these tool restrictions" : "UNRESTRICTED tool access"}? Review the steps and permissions first. This does not run the skill.`)) return;
     await call("/api/skills", "POST", {
       name: draft.name.trim(), description: draft.description, instructions: draft.instructions,
       tools: draft.tools.split(/[\s,]+/).filter(Boolean),
@@ -45,6 +46,7 @@ export function Skills({ skills, using, use, call, onChange }: {
 
   return (
     <section>
+      {onChat && <div className="work-form"><h2>Describe the workflow, review the skill</h2><p>ATRM can draft instructions and explain the exact tools needed. Review both before approving installation. You choose separately when to use it.</p><button className="work-primary" onClick={onChat}>Draft a skill in chat</button></div>}
       <div className="atrm-muted atrm-lead">
         A skill is a set of steps he follows for one kind of task. Press Use, then ask in the chat. He follows it until you switch it off.
       </div>
@@ -56,9 +58,9 @@ export function Skills({ skills, using, use, call, onChange }: {
             {using === skill.name ? <span className="atrm-chip atrm-chip-asks">in use</span> : null}
           </div>
           <div className="atrm-muted">{skill.description}</div>
-          {skill.tools.length ? <div className="atrm-muted">Limited to {skill.tools.length} tools</div> : null}
+          {skill.tools.length ? <div className="atrm-muted">Tool patterns: {skill.tools.join(", ")}</div> : <div className="atrm-warning-line">Unrestricted: all otherwise available tools</div>}
           <div className="atrm-conn-actions">
-            <button className="atrm-link" onClick={() => use(using === skill.name ? null : skill.name)}>{using === skill.name ? "Stop using" : "Use"}</button>
+            <button className="atrm-link" disabled={working} onClick={() => { if (using === skill.name) use(null); else void attempt(async () => { const result = await call("/api/skills/refresh", "POST", {}); if (result.waiting_sessions?.length) throw new Error("A conversation is still working. Stop or finish it before selecting the newly saved skill."); use(skill.name); }); }}>{using === skill.name ? "Stop using" : "Use"}</button>
             <button className="atrm-link" onClick={() => edit(skill)}>{skill.builtin ? "Customise" : "Edit"}</button>
             {skill.builtin ? null : <button className="atrm-link atrm-link-bad" disabled={working} onClick={() => remove(skill)}>Delete</button>}
           </div>

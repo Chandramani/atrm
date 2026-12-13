@@ -4,7 +4,7 @@ provider = "anthropic"             # or "openai" or "gemini", with that provider
 # (model "sonnet", "opus" or "haiku") or engine = "codex" (a ChatGPT model). `atrm init --engine ...` sets this.
 model = "claude-sonnet-5-5"        # any model your account with that provider can use
 workspace = "workspace"            # the only folder the built-in file tools can touch
-skills_dir = "skills"              # your own skills; four are built in
+skills_dir = "skills"              # your own skills; bundled workflows are available
 max_steps = 20                     # model turns per task, 1 to 100
 max_tokens = 16000                 # longest single reply
 

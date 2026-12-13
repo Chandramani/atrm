@@ -449,7 +449,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
         <h2>{TITLES[view]}</h2>
         <button className="atrm-icon-button" title="Close" aria-label="Close" onClick={close}><Icon name="close" /></button>
       </div>
-      {view === "skills" ? <Skills skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
+      {view === "skills" ? <Skills onChat={() => { setSkill("skill-authoring"); close(); }} skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
       {view === "jobs" ? <JobsPanel call={call} onChange={onChange} onChat={() => { setSkill("job-search"); close(); }} /> : null}
       {["memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} onChat={view === "memory" || view === "recovery" ? () => { setSkill(view === "memory" ? "memory-review" : "recovery-review"); close(); } : undefined} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
       {view === "connections" ? (
