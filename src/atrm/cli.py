@@ -931,6 +931,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
             if config.get("subagents", True):
                 agent.enable_delegation(helper_model(config, config.get("subagent_model")),
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))
+            from .action_chat import action_chat_tools
+            action_chat_tools(registry, google, config, base, operations)
             from .connection_tools import connection_tools
             connection_tools(registry, config, connections)
             from .skill_tools import skill_tools
@@ -963,7 +965,7 @@ async def open_session(config, base, name, approve, **options):
         journal.close()
 
 
-GOOGLE_WRITES = tuple(name for name in WRITE_TOOL_NAMES if name != "google_action_status")
+GOOGLE_WRITES = (*tuple(name for name in WRITE_TOOL_NAMES if name != "google_action_status"), "google_action_execute")
 
 
 def google_reconciler(base):

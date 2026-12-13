@@ -169,11 +169,9 @@ class ActionStore:
                 row["state"] = "unknown"
             if row["state"] != "prepared":
                 return row, False
-            grant = None
-            if self.require_grants:
-                grant = db.execute('SELECT * FROM action_grants WHERE action_id=?', (identifier,)).fetchone()
-                if grant is None or grant['decision'] != 'approved' or grant['binding'] != self._binding(row):
-                    raise GoogleError('Exact current action approval is required; use google_action_prepare then atrm grants')
+            grant = db.execute('SELECT * FROM action_grants WHERE action_id=?', (identifier,)).fetchone()
+            if (self.require_grants or grant is not None) and (grant is None or grant['decision'] != 'approved' or grant['binding'] != self._binding(row)):
+                raise GoogleError('Exact current action approval is required; use google_action_prepare then atrm grants')
             row.update(state="executing", token=uuid.uuid4().hex, lease=self.clock() + 120)
             if grant is not None:
                 db.execute('INSERT INTO action_admissions VALUES (?,?,?,?,?)',
@@ -212,6 +210,11 @@ class ActionStore:
             value["result"] = json.loads(value["result"]) if value["result"] else None
             value.pop("lease")
             return value
+
+
+def public_grant(grant):
+    return {**grant, 'admissions': [{key: value for key, value in admission.items() if key != 'token'}
+                                   for admission in grant.get('admissions', [])]}
 
 
 def validate_event(args):
@@ -421,7 +424,7 @@ def google_write_tools(registry, google, path, services, folders=(), *, require_
             validate(payload, registry.tools[operation].schema)
             store.reserve(args['action_id'], operation, account, payload,
                           uuid.uuid4().hex if operation == 'calendar_create' else payload.get('event_id') or payload.get('file_id'))
-            return store.prepare_grant(args['action_id'])
+            return public_grant(store.prepare_grant(args['action_id']))
 
         async def reconcile(args):
             action = store.action(args['action_id'])
@@ -468,7 +471,7 @@ def google_write_tools(registry, google, path, services, folders=(), *, require_
         result = store.status(args["action_id"])
         if require_grants:
             try:
-                result['grant'] = store.grant_status(args['action_id'])
+                result['grant'] = public_grant(store.grant_status(args['action_id']))
             except GoogleError:
                 result['grant'] = None
         return result

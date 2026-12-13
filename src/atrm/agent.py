@@ -207,7 +207,8 @@ async def send(client, budget, kind, **request):
 NOT_FOR_CHILDREN = ("delegate", "save_note", "present", "drawing_guide",
                     "memory_inspect", "recovery_inspect", "recovery_review",
                     "skills_inspect", "skills_draft", "skills_drafts", "skills_install",
-                    "connections_inspect", "connections_guide")
+                    "connections_inspect", "connections_guide",
+                    "google_actions", "google_action_plan", "google_action_execute", "google_action_check")
 
 
 async def compact(client, model, messages, notes=None, keep_recent=2, usage=None, budget=None):
@@ -305,7 +306,8 @@ class Agent:
     def side_effect(self, name):
         """Whether a tool can change something or send something."""
         tool = self.registry.tools.get(name)
-        return tool is None or bool(tool.requires_approval or tool.network)
+        from .run_journal import READ_ONLY_RECOVERY
+        return name not in READ_ONLY_RECOVERY and (tool is None or bool(tool.requires_approval or tool.network))
 
     def recover(self, messages):
         """Close an interrupted history: from the journal when there is one, honestly otherwise."""

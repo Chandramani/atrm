@@ -182,7 +182,7 @@ def test_doctor_reports_each_part_of_the_setup(project, monkeypatch, capsys):
         'auto_approve_tools = ["list_notes"]\n[mcp_servers.broken]\ncommand = "atrm-no-such-program-xyz"\n')
     assert atrm(monkeypatch, "doctor") == 1
     out = capsys.readouterr().out
-    assert "ok   key        found" in out and "ok   skills     8 built in, 0 of your own" in out
+    assert "ok   key        found" in out and "ok   skills     9 built in, 0 of your own" in out
     assert "ok   mcp notes  2 tools, 1 run without asking" in out
     assert "FAIL mcp broken not connected" in out and "add --live" in out
 
@@ -253,11 +253,11 @@ def test_context_command_shows_what_would_be_sent_without_a_key(project, monkeyp
     assert atrm(monkeypatch, "context", "Prepare today's brief", "--skill", "daily-brief") == 0
     out = capsys.readouterr().out
     for expected in ("System prompt sections:", "included", "Instructions", "Long-term memory", "Selected skill",
-                     "Tools: 8 of 36 offered", "not offered for this task: append_file",
+                     "Tools: 8 of 40 offered", "not offered for this task: append_file",
                      "Total before the conversation: about"):
         assert expected in out
     excluded = out.split("not offered for this task: ", 1)[1].splitlines()[0]
     assert {"append_file", "delegate", "edit_file"} <= set(excluded.split(", "))
     (project / "atrm.toml").write_text('model = "m"\nmax_tools = 0\n')
     assert atrm(monkeypatch, "context", "hi") == 0
-    assert "Tools: 14 of 36 offered" in capsys.readouterr().out          # the built-in tools are always offered
+    assert "Tools: 14 of 40 offered" in capsys.readouterr().out          # the built-in tools are always offered

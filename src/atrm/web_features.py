@@ -6,7 +6,7 @@ from . import cli
 from .budget import read_budgets
 from .children import read_children
 from .google import GoogleError
-from .google_actions import ActionStore, google_write_tools
+from .google_actions import ActionStore, google_write_tools, public_grant
 from .jobs.collection import collection_status
 from .jobs.contracts import STAGES
 from .jobs.source_runtime import collect, collect_plan
@@ -148,7 +148,7 @@ async def dispatch(area, body, config, base):
             rows = []
             for identifier in ids:
                 record = store.action(identifier)
-                item = {**{key: record[key] for key in ('id', 'operation', 'payload', 'created')},
+                item = {**{key: record[key] for key in ('id', 'operation', 'created')}, 'payload': cli.json.loads(record['payload']),
                         **store.status(identifier)}
                 try:
                     item['grant'] = store.grant_status(identifier)
@@ -162,7 +162,7 @@ async def dispatch(area, body, config, base):
         if action in ('approve', 'revoke'):
             if type(body.get('version')) is not int:
                 raise ValueError('Exact grant version required')
-            return store.decide_grant(identifier, body['version'], action == 'approve')
+            return public_grant(store.decide_grant(identifier, body['version'], action == 'approve'))
         if action == 'reconcile':
             google = cli.google_client(config, base)
             if google is None:
