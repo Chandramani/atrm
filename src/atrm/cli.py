@@ -839,6 +839,9 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
         store = MemoryStore(state_dir(base) / "memory.jsonl")
         memory_tools(registry, store, name, observe_sources=True)
 
+    from .recovery_tools import recovery_tools
+    recovery_tools(registry, config, base)
+
     operations = LocalOperations(state_dir(base) / 'operations.json', config.get('max_steps', 20))
     registry.operations = operations
     google, google_note, google_services = None, "", []

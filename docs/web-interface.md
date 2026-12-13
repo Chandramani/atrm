@@ -91,3 +91,12 @@ host approvals. Removing it would require replacing the existing generated-view
 language and component library; this update preserves that capability and protocol.
 Unused direct headless/state/schema dependencies have been removed. Some remain
 transitive dependencies of the two libraries.
+
+## Memory and recovery conversations
+
+Memory and Recovery & budgets now provide chat entry points alongside their direct
+inspection and safety controls. The agent resolves records by topic/task and
+proposes exact memory changes for approval. Recovery chat explains local evidence;
+release and potentially paid retries remain direct user actions. See
+[Memory and recovery through chat](memory-recovery-chat.md) for boundaries and
+offline verification.

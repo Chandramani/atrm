@@ -37,9 +37,9 @@ async def dispatch(area, body, config, base):
             store.remember(field(body, 'kind'), field(body, 'text'), body.get('key'), 'web interface',
                            origin='user', expires_at=body.get('expires_at'))
         elif action == 'correct':
-            store.correct(field(body, 'id'), field(body, 'text'), expires_at=body.get('expires_at'))
+            store.correct(field(body, 'id'), field(body, 'text'), expires_at=body.get('expires_at'), expected=body.get('expected_memory'))
         elif action == 'forget':
-            store.forget(field(body, 'id'))
+            store.forget(field(body, 'id'), expected=body.get('expected_memory'))
         elif action == 'history':
             return {'items': store.history(field(body, 'key'))}
         elif action != 'status':
@@ -133,7 +133,9 @@ async def dispatch(area, body, config, base):
             return {'attempt': attempt, 'answer': answer}
         if action != 'status':
             raise ValueError('Unsupported recovery action')
-        return {'calls': cli.open_journal(base, '', lock=False).status() if path.exists() else [],
+        from .recovery_tools import with_payloads
+
+        return {'calls': with_payloads(base, cli.open_journal(base, '', lock=False).status()) if path.exists() else [],
                 'budgets': read_budgets(path, None), 'children': read_children(path, None)}
     if area == 'grants':
         path = state / 'google-actions.sqlite'

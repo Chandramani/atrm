@@ -246,7 +246,7 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   ];
   return (
     <ToolNotes.Provider value={state.tools ?? {}}>
-    <Session.Provider value={{ outside: state.outside_content ?? null, ask }}>
+    <Session.Provider value={{ outside: state.outside_content ?? null, ask, openControls: area => setView(area) }}>
     <SkillInUse.Provider value={{ skill, stop: () => setSkill(null) }}>
     <div className={`atrm-app ${sidebar ? "" : "atrm-app-wide"}`}>
       <Sidebar conversations={conversations ?? []} current={threadId} forget={forget} relabel={relabel} hide={() => setSidebar(false)}
@@ -451,7 +451,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
       </div>
       {view === "skills" ? <Skills skills={skills} using={skill} use={setSkill} call={call} onChange={onChange} /> : null}
       {view === "jobs" ? <JobsPanel call={call} onChange={onChange} onChat={() => { setSkill("job-search"); close(); }} /> : null}
-      {["memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
+      {["memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} onChat={view === "memory" || view === "recovery" ? () => { setSkill(view === "memory" ? "memory-review" : "recovery-review"); close(); } : undefined} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
       {view === "connections" ? (
         <>
           <Google status={info.google_status} call={call} onChange={onChange} />

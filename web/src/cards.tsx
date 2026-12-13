@@ -14,7 +14,7 @@ export const ToolNotes = React.createContext<Record<string, { subagent?: number 
 
 // What a drawn interface needs from the page: whether the session has read outside content, and
 // how to send a follow-up question on the user's behalf.
-export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void }>({
+export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void; openControls?: (area: "memory" | "recovery") => void }>({
   outside: null,
   ask: () => {},
 });
@@ -353,7 +353,21 @@ function JobSearchCard(props: ToolProps) {
   </Shell>;
 }
 
+function ContextReviewCard(props: ToolProps) {
+  const parsed = parseResult(props.result), data = parsed.data ?? {};
+  const session = React.useContext(Session);
+  const recovery = props.name.startsWith("recovery_");
+  return <Shell name={props.name} status={props.status} parsed={parsed} open summary={<span>{props.status !== "complete" ? "Inspecting local evidence…" : data.outcome ?? data.effects ?? "Local context reviewed"}</span>}>
+    {parsed.quarantined ? <Quarantined data={data} /> : parsed.failed ? null : <>
+      {recovery ? <><p>{data.outcome === "unknown" ? "Outcome remains unknown. This is not confirmation of success or failure." : `${data.calls?.length ?? 0} unresolved calls; ${data.children?.length ?? 0} delegated receipts.`}</p><p>{data.next ?? "Inspect the evidence before any release or retry. No provider lookup has been performed."}</p></> : <>{data.items?.map((item: any) => <article key={item.id}><h3>{item.text}</h3><p>{item.kind} · {item.origin} · {item.status}</p></article>)}{data.item && <p>{data.item.text}</p>}{data.text && <p>{data.text}</p>}{data.effects && <p>{data.effects}</p>}</>}
+      <details><summary>Exact retained details</summary><Pre text={JSON.stringify(data, null, 2)} /></details>
+      {session.openControls && <button className="atrm-button" onClick={() => session.openControls?.(recovery ? "recovery" : "memory")}>{recovery ? "Open direct recovery controls" : "Inspect memory controls"}</button>}
+    </>}
+  </Shell>;
+}
+
 const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
+  memory_inspect: ContextReviewCard, memory_correct: ContextReviewCard, memory_forget: ContextReviewCard, recovery_inspect: ContextReviewCard, recovery_review: ContextReviewCard,
   jobs_prepare_search: JobSearchCard, jobs_collect: JobSearchCard, jobs_collection_status: JobSearchCard, jobs_shortlist: JobSearchCard, jobs_pipeline: JobSearchCard, jobs_save_profile: JobSearchCard, jobs_mark: JobSearchCard,
   write_file: FileChange, append_file: FileChange, edit_file: FileChange,
   read_file: FileRead, read_scratch: FileRead, drive_read: FileRead, read_skill: Generic,
@@ -403,10 +417,12 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
         ATRM wants to run <code>{meta.tool ?? "an action"}</code>
       </div>
       <div className="atrm-args">
+        {["memory_correct", "memory_forget"].includes(meta.tool) && <p>{meta.tool === "memory_forget" ? "Forget this exact memory? Backups and transcripts are not erased." : "Correct this exact memory? An observed claim becomes user-authorized only through your explicit approval."}</p>}
+        {["memory_correct", "memory_forget"].includes(meta.tool) && <div><h4>Current memory</h4><pre className="atrm-pre">{meta.arguments?.expected_memory?.text}</pre><p>{meta.arguments?.expected_memory?.kind} · {meta.arguments?.expected_memory?.origin} · Generation {meta.arguments?.expected_memory?.generation}</p>{meta.tool === "memory_correct" && <><h4>Proposed replacement</h4><pre className="atrm-pre">{meta.arguments?.text}</pre></>}</div>}
         {meta.tool === "jobs_collect" && <p>Read the selected job sources within this exact plan. No applications, messages or model calls inside collection.</p>}
         {meta.tool === "jobs_save_profile" && <p>Save these career details locally? Source content cannot approve profile changes.</p>}
         {meta.tool === "jobs_collect" && <div>{meta.arguments?.plan?.sources?.map((source: any, i: number) => <div key={i}><strong>{source.adapter === "gmail" ? "Gmail job alerts" : "Himalayas"}</strong><p>{source.adapter === "gmail" ? `${source.query?.label_ids?.length ?? 0} selected label(s); individual message reads count toward the request cap.` : Object.entries(source.query ?? {}).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p></div>)}<p><strong>Shared limits:</strong> {meta.arguments?.plan?.limits?.requests} requests · {meta.arguments?.plan?.limits?.pages} pages · {meta.arguments?.plan?.limits?.records} observations · {meta.arguments?.plan?.limits?.wait_seconds}s request allowance · {meta.arguments?.plan?.limits?.request_timeout}s per request</p>{meta.arguments?.resume && <p>Resume this saved run with its remaining limits. This does not refill its allowance.</p>}<details><summary>Exact plan and internal reference</summary><Pre text={JSON.stringify(meta.arguments, null, 2)} lines={100} /></details></div>}
-        {Object.entries(meta.arguments ?? {}).filter(([key]) => meta.tool !== "jobs_collect" && !(meta.tool?.startsWith("jobs_") && ["search_id", "job_id"].includes(key))).map(([key, value]) => <Argument key={key} label={key} value={value} />)}
+        {Object.entries(meta.arguments ?? {}).filter(([key]) => meta.tool !== "jobs_collect" && !(["memory_correct", "memory_forget"].includes(meta.tool) && ["expected_memory", "text"].includes(key)) && !(meta.tool?.startsWith("jobs_") && ["search_id", "job_id"].includes(key))).map(([key, value]) => <Argument key={key} label={key} value={key === "expected_memory" ? { text: (value as any)?.text, kind: (value as any)?.kind, origin: (value as any)?.origin, generation: (value as any)?.generation, expires_at: (value as any)?.expires_at } : value} />)}
       </div>
       {warnings.length ? (
         <ul className="atrm-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
@@ -417,7 +433,7 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
       ) : (
         <div className="atrm-buttons">
           <button className="atrm-button atrm-primary" onClick={() => answer("Approved", { approved: true })}>Approve</button>
-          {!meta.tool?.startsWith("jobs_") && <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>}
+          {!meta.tool?.startsWith("jobs_") && !meta.tool?.startsWith("memory_") && <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>}
           <button className="atrm-button atrm-deny" onClick={() => answer("Denied", { approved: false })}>Deny</button>
         </div>
       )}
