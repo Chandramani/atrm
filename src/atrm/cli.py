@@ -184,9 +184,9 @@ web_search = 0.01
 # scope = "read write"             # optional: ask for these scopes
 # oauth_port = 8976                # optional: local port that receives the sign-in redirect
 # auto_approve_tools = []
-# Optional local job-search tools. This does not connect any live job source.
+# Job-search chat tools are available by default; collection requires approval.
 # [job_search]
-# enabled = true
+# enabled = false                 # opt out of job-search chat tools
 """
 
 SAMPLE_NOTE = """\
@@ -801,11 +801,11 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
         ))
     scratchpad = Scratchpad(state_dir(base) / "scratch" / name)
     scratch_tools(registry, scratchpad)
-    if config.get("job_search", {}).get("enabled", False):
+    if config.get("job_search", {}).get("enabled", True):
         from .jobs.tools import job_tools
         from .jobs.workflow import Workflow
 
-        job_tools(registry, Workflow(state_dir(base) / "jobs.sqlite", base / config.get("workspace", "workspace")))
+        job_tools(registry, Workflow(state_dir(base) / "jobs.sqlite", base / config.get("workspace", "workspace")), config, base)
     reference = drawing_reference() if present and config.get("present_results", True) else ""
     guide = PRESENTING if reference else ""
     # Whether the language reference is in the conversation he can see. A summarised conversation

@@ -22,6 +22,9 @@ test("profile → sources → preview → partial collection → shortlist → s
   await page.goto("/tests/harness.html");
   await expect(page.getByRole("heading", { name: "Start with what matters to you" })).toBeVisible();
   expect(calls.every(c => c.action === "status")).toBeTruthy();
+  await page.getByRole("button", { name: "Add experience" }).click();
+  await expect(page.getByLabel("Stable evidence ID")).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove evidence 1" }).click();
   await page.getByLabel("Target roles, separated by commas").fill("Python Engineer, Staff Engineer");
   await page.getByLabel("I accept this profile and its constraints.").check();
   await page.getByRole("button", { name: "Save profile & choose sources" }).click();
@@ -78,3 +81,16 @@ test("saved interrupted run loads without source calls and resumes its pinned pl
   await expect(page.getByRole("heading", { name: "Run: finished" })).toBeVisible();
   expect(calls.find(c => c.live)).toEqual({ action: "collect-plan", plan, run: "authored-run", live: true, resume: true });
 });
+
+ test("chat approval shows the bounded plan and results without internal ID entry", async ({ page }) => {
+  await page.route("**/api/**", route => route.abort());
+  await page.goto("/tests/harness.html?cards");
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Always this session" })).toHaveCount(0);
+  await expect(page.getByText("Shared limits:", { exact: true })).toBeVisible();
+  await expect(page.getByText("Exact plan and internal reference", { exact: true })).toBeVisible();
+  await expect(page.getByText("himalayas: partial", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Engineer", exact: true })).toBeVisible();
+  await expect(page.getByText("Missing: description")).toBeVisible();
+  await page.screenshot({ path: "/tmp/atrm-chat-job-cards.png", fullPage: true });
+ });

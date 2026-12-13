@@ -147,6 +147,6 @@ web_search = 0.01
 # scope = "read write"             # optional: ask for these scopes
 # oauth_port = 8976                # optional: local port that receives the sign-in redirect
 # auto_approve_tools = []
-# Optional local job-search tools. This does not connect any live job source.
+# Job-search chat tools are available by default; collection requires approval.
 # [job_search]
-# enabled = true
+# enabled = false                 # opt out of job-search chat tools

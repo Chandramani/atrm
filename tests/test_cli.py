@@ -253,9 +253,9 @@ def test_context_command_shows_what_would_be_sent_without_a_key(project, monkeyp
     assert atrm(monkeypatch, "context", "Prepare today's brief", "--skill", "daily-brief") == 0
     out = capsys.readouterr().out
     for expected in ("System prompt sections:", "included", "Instructions", "Long-term memory", "Selected skill",
-                     "Tools: 8 of 14 offered", "not offered for this task: append_file, delegate, edit_file",
+                     "Tools: 8 of 25 offered", "not offered for this task: append_file, delegate, edit_file",
                      "Total before the conversation: about"):
         assert expected in out
     (project / "atrm.toml").write_text('model = "m"\nmax_tools = 0\n')
     assert atrm(monkeypatch, "context", "hi") == 0
-    assert "Tools: 14 of 14 offered" in capsys.readouterr().out          # the built-in tools are always offered
+    assert "Tools: 14 of 25 offered" in capsys.readouterr().out          # the built-in tools are always offered
