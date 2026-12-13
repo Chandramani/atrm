@@ -14,7 +14,9 @@ integration remain separate work.
 Choose **Job search** in the sidebar for profile editing, source selection, an
 explicit collection preview, evidence-backed shortlists and saved decisions.
 See [the browser walkthrough](job-search-ui.md). Opening the screen is local;
-provider reads require an explicit action and no step calls a model.
+provider reads require explicit approval. Manual inspection controls make no model
+calls; **Start job search in chat** selects the agent-led route and uses your
+configured model. Evidence and run IDs are handled internally.
 
 ## Run without a model key
 
@@ -246,25 +248,27 @@ dates and verify vacancies before acting.
 
 ## Use through the agent, when separately authorized
 
-In a normal ATRM settings file, explicitly enable the local tools:
+Choose **Job search → Start job search in chat**, or select the `job-search`
+skill in a conversation. Ask for roles and locations in plain language. The host
+saves a proposed plan locally; collection needs a separate approval showing exact
+sources, queries and caps. Tools are available by default; `[job_search] enabled =
+false` explicitly disables them. Existing explicit opt-outs remain respected.
 
-```toml
-[job_search]
-enabled = true
-```
+The agent reads saved preferences, asks for missing experience, and proposes
+`jobs_save_profile` for approval. Evidence IDs are generated internally. It uses
+`jobs_prepare_search`, then `jobs_collect` with the exact saved plan. The host
+creates the run ID; users never need to enter it. `jobs_gmail_labels` resolves a
+selected label through an approved read-only lookup. `jobs_collection_status`
+inspects checkpoints without network access. Existing shortlist, pipeline, import
+and decision tools reuse the same database. Profiles and decisions require approval;
+collection never signs in, follows application URLs, applies or sends messages.
 
-The `job-search` skill is bundled, but its tools are off by default. Enabled tools
-are `jobs_profile`, `jobs_import_snapshot`, `jobs_shortlist`, `jobs_pipeline` and
-`jobs_mark`. Importing snapshots and changing a local stage require approval;
-reads do not. Outputs derived from source material are private/untrusted and use
-ATRM's normal content defenses. This skill exposes no sending, application, browser,
-Gmail, generic filesystem-write or memory-promotion tools. A separate skill chosen
-by the user can have different permissions; this is not an OS sandbox.
-
-`atrm run "Review my imported job opportunities" --skill job-search` uses the
-configured model, unlike the offline `atrm jobs` commands. No live-model run is
-part of this implementation's verification. The companion tests use mock model
-responses and local fixtures only.
+Chat itself uses the configured LLM. Collection has no internal model calls, and
+all implementation tests use scripted responses/mock HTTP only. This change does
+not establish live model planning quality, accurate interpretation of references,
+or real provider compatibility. The skill excludes generic sending, filesystem,
+browser and memory tools; it is an application scope, not an OS sandbox. Model
+interpretation is not proof of eligibility or current job validity.
 
 Input and export paths stay inside the visible workspace. Imported snapshots and
 exported shortlist files retain outside provenance and quarantine eligibility in

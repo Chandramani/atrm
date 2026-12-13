@@ -13,7 +13,7 @@ function Link({ url }: { url: string }) {
   try { if (!["https:", "http:"].includes(new URL(url).protocol)) return null; } catch { return null; }
   return <a href={url} target="_blank" rel="noopener noreferrer">Open source ↗</a>;
 }
-export function JobsPanel({ call, onChange }: { call: Call; onChange: () => void }) {
+export function JobsPanel({ call, onChange, onChat }: { call: Call; onChange: () => void; onChat?: () => void }) {
   const [advanced, setAdvanced] = useState(false);
   const [step, setStep] = useState(0), [data, setData] = useState<any>(null);
   const [profile, setProfile] = useState<any>(emptyProfile), [accepted, setAccepted] = useState(false);
@@ -53,8 +53,9 @@ export function JobsPanel({ call, onChange }: { call: Call; onChange: () => void
       <button className="atrm-button" disabled={busy || !decisions[job.id]?.reason.trim()} onClick={() => saveDecision(job.id)}>Save decision</button></div>;
   };
   return <div className="work-page jobs-flow" aria-busy={busy}>
-    <header className="work-heading"><span className="work-eyebrow">YOUR WORKSPACE / JOB SEARCH</span><h1>Find your next opportunity</h1><p>Your experience, clear evidence, and a shortlist you control.</p></header>
-    <p className="job-boundary">No model calls. Collection is read-only and starts only after you approve a preview. Decisions stay on this machine.</p>
+    <header className="work-heading"><span className="work-eyebrow">YOUR WORKSPACE / JOB SEARCH</span><h1>Find your next opportunity</h1><p>Ask in chat to find roles, review its plan, then inspect the evidence here.</p></header>
+    {onChat && <section className="work-form"><h2>Let ATRM run the search</h2><p>Tell it the roles and locations you want. It will ask for missing preferences, propose a bounded plan, and return candidates for review. Connections and approved read-only access stay under your control.</p><button className="work-primary" onClick={onChat}>Start job search in chat</button><p>For example: “Find search engineering roles open to candidates in India. Use Himalayas and my job-alert label. Do not apply or contact anyone.”</p></section>}
+    <p className="job-boundary">These inspection controls make no model calls. Chat uses your configured model. Collection is read-only and starts only after you approve a preview. Decisions stay on this machine.</p>
     <nav className="job-steps" aria-label="Job search steps">{steps.map((name, i) => <button key={name} aria-current={step === i ? "step" : undefined} onClick={() => setStep(i)} disabled={busy}><span>{i + 1}</span>{name}</button>)}</nav>
     {error && <div className="work-error" role="alert">{error}</div>}
     {notice && <p className="job-notice" role="status">{notice}</p>}
@@ -70,7 +71,7 @@ export function JobsPanel({ call, onChange }: { call: Call; onChange: () => void
         setProfile({ ...profile, required }); setAccepted(false);
       }} /></label>{profile.required.salary_min != null && <label>Salary currency<input required value={profile.required.currency ?? ""} onChange={e => updateRequired("currency", e.target.value)} placeholder="INR" /></label>}</div>
       <h3>Evidence from your experience</h3><p>Use accurate examples. Matching terms must appear in their evidence text; this is literal matching, not a semantic fit score.</p>
-      {profile.evidence.map((item: any, i: number) => <fieldset key={`${profile.evidence.length}-${i}`} className="job-evidence"><legend>Evidence {i + 1}</legend>{[["id", "Stable evidence ID"], ["text", "What you did"], ["terms", "Matching terms (comma-separated)"]].map(([key, label]) => <label key={key}>{label}{key === "terms" ? <CsvInput required value={item.terms} onChange={value => { setAccepted(false); setProfile({ ...profile, evidence: profile.evidence.map((row: any, index: number) => index === i ? { ...row, terms: value } : row) }); }} /> : <input required value={item[key]} onChange={e => { setAccepted(false); setProfile({ ...profile, evidence: profile.evidence.map((row: any, index: number) => index === i ? { ...row, [key]: e.target.value } : row) }); }} />}</label>)}<button type="button" className="atrm-link" onClick={() => { setAccepted(false); setProfile({ ...profile, evidence: profile.evidence.filter((_: any, j: number) => i !== j) }); }}>Remove evidence {i + 1}</button></fieldset>)}
+      {profile.evidence.map((item: any, i: number) => <fieldset key={`${profile.evidence.length}-${i}`} className="job-evidence"><legend>Evidence {i + 1}</legend>{[["text", "What you did"], ["terms", "Matching terms (comma-separated)"]].map(([key, label]) => <label key={key}>{label}{key === "terms" ? <CsvInput required value={item.terms} onChange={value => { setAccepted(false); setProfile({ ...profile, evidence: profile.evidence.map((row: any, index: number) => index === i ? { ...row, terms: value } : row) }); }} /> : <input required value={item[key]} onChange={e => { setAccepted(false); setProfile({ ...profile, evidence: profile.evidence.map((row: any, index: number) => index === i ? { ...row, [key]: e.target.value } : row) }); }} />}</label>)}<button type="button" className="atrm-link" onClick={() => { setAccepted(false); setProfile({ ...profile, evidence: profile.evidence.filter((_: any, j: number) => i !== j) }); }}>Remove evidence {i + 1}</button></fieldset>)}
       <button type="button" className="atrm-button" onClick={() => { setAccepted(false); setProfile({ ...profile, evidence: [...profile.evidence, { id: `experience-${crypto.randomUUID().slice(0, 8)}`, text: "", terms: [] }] }); }}>Add experience</button>
       <label className="work-check"><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} />I accept this profile and its constraints.</label><button className="work-primary" disabled={busy || !accepted}>Save profile & choose sources</button>
     </form>}

@@ -340,7 +340,21 @@ export function Generic({ name, parameters, status, result }: ToolProps) {
   );
 }
 
+function JobSearchCard(props: ToolProps) {
+  const parsed = parseResult(props.result);
+  const data = parsed.data ?? {};
+  return <Shell name={props.name} status={props.status} parsed={parsed} open
+    summary={<span>{props.status !== "complete" ? "Working within the approved scope…" : data.status ?? (data.jobs ? `${data.jobs.length} saved candidates` : "Job search updated")}</span>}>
+    {parsed.quarantined ? <Quarantined data={data} /> : parsed.failed ? null : <>
+      {data.sources && !Array.isArray(data.sources) && <div><p>{data.requests ?? 0} requests · {data.records ?? 0} observations</p>{Object.entries(data.sources).map(([name, value]: [string, any]) => <p key={name}><strong>{name}: {value.status}</strong> · {value.records ?? 0} observations{value.warnings?.length ? ` · ${value.warnings.join(", ")}` : ""}</p>)}<p>Processing ended does not imply complete coverage or verified eligibility.</p></div>}
+      {data.jobs && <div>{data.jobs.map((job: any) => <article key={job.id} className="job-card"><h3>{job.titles?.join(" / ") || "Title not supplied"}</h3><p>{job.companies?.join(" / ") || "Employer not supplied"} · {job.verdict?.replaceAll("_", " ") ?? job.stage}</p>{job.reason && <p>{job.reason}</p>}{job.sources?.map((source: any, i: number) => <p key={i}>{/^https?:\/\//i.test(source.url ?? "") && <a href={source.url} target="_blank" rel="noopener noreferrer">Source {i + 1} ↗</a>} · {source.source} · {source.retrieved_at}</p>)}{job.unknown_fields?.length > 0 && <p>Missing: {job.unknown_fields.join(", ")}</p>}{job.constraints?.map((c: any) => <p key={c.constraint}>{c.constraint}: {c.state}</p>)}{job.evidence_matches?.map((m: any, i: number) => <blockquote key={i}><p>Your evidence: {m.career_evidence}</p><p>Posting excerpt: {m.job_excerpt}</p></blockquote>)}</article>)}</div>}
+      <details><summary>Plan and retained details</summary><Pre text={JSON.stringify(data, null, 2)} /></details>
+    </>}
+  </Shell>;
+}
+
 const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
+  jobs_prepare_search: JobSearchCard, jobs_collect: JobSearchCard, jobs_collection_status: JobSearchCard, jobs_shortlist: JobSearchCard, jobs_pipeline: JobSearchCard, jobs_save_profile: JobSearchCard, jobs_mark: JobSearchCard,
   write_file: FileChange, append_file: FileChange, edit_file: FileChange,
   read_file: FileRead, read_scratch: FileRead, drive_read: FileRead, read_skill: Generic,
   search_files: Search, list_files: Files,
@@ -389,7 +403,10 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
         ATRM wants to run <code>{meta.tool ?? "an action"}</code>
       </div>
       <div className="atrm-args">
-        {Object.entries(meta.arguments ?? {}).map(([key, value]) => <Argument key={key} label={key} value={value} />)}
+        {meta.tool === "jobs_collect" && <p>Read the selected job sources within this exact plan. No applications, messages or model calls inside collection.</p>}
+        {meta.tool === "jobs_save_profile" && <p>Save these career details locally? Source content cannot approve profile changes.</p>}
+        {meta.tool === "jobs_collect" && <div>{meta.arguments?.plan?.sources?.map((source: any, i: number) => <div key={i}><strong>{source.adapter === "gmail" ? "Gmail job alerts" : "Himalayas"}</strong><p>{source.adapter === "gmail" ? `${source.query?.label_ids?.length ?? 0} selected label(s); individual message reads count toward the request cap.` : Object.entries(source.query ?? {}).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p></div>)}<p><strong>Shared limits:</strong> {meta.arguments?.plan?.limits?.requests} requests · {meta.arguments?.plan?.limits?.pages} pages · {meta.arguments?.plan?.limits?.records} observations · {meta.arguments?.plan?.limits?.wait_seconds}s request allowance · {meta.arguments?.plan?.limits?.request_timeout}s per request</p>{meta.arguments?.resume && <p>Resume this saved run with its remaining limits. This does not refill its allowance.</p>}<details><summary>Exact plan and internal reference</summary><Pre text={JSON.stringify(meta.arguments, null, 2)} lines={100} /></details></div>}
+        {Object.entries(meta.arguments ?? {}).filter(([key]) => meta.tool !== "jobs_collect" && !(meta.tool?.startsWith("jobs_") && ["search_id", "job_id"].includes(key))).map(([key, value]) => <Argument key={key} label={key} value={value} />)}
       </div>
       {warnings.length ? (
         <ul className="atrm-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
@@ -400,7 +417,7 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
       ) : (
         <div className="atrm-buttons">
           <button className="atrm-button atrm-primary" onClick={() => answer("Approved", { approved: true })}>Approve</button>
-          <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>
+          {!meta.tool?.startsWith("jobs_") && <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>}
           <button className="atrm-button atrm-deny" onClick={() => answer("Denied", { approved: false })}>Deny</button>
         </div>
       )}
