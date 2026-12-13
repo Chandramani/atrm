@@ -259,3 +259,11 @@ Google requires you to use your own OAuth client, so the access is to your proje
 - **Fewer services.** Unticking a permission on Google's page, or leaving a service out of `services`, simply leaves those tools out.
 
 What ATRM reads from Google is sent to the model, like any other tool result. Mail and documents can contain text written to steer an AI. Everything read from Google is marked as outside content, and once any has been read the tools you allowlisted ask again. See [Outside content and prompt injection](safety.md#outside-content-and-prompt-injection).
+
+## Discuss access needs in chat
+
+Use **Connections → Discuss connection needs in chat** for read-only inspection of
+local configuration and cached capability metadata. ATRM can explain minimum
+relevant access while distinguishing registration from verified authorization.
+It cannot sign in, probe or change permissions through that skill. See
+[Connection guidance through chat](connection-guidance-chat.md).

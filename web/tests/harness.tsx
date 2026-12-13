@@ -1,3 +1,5 @@
+import { Connections, ConnectionGuideEntry } from "../src/connections";
+import { Google } from "../src/google";
 import { useState } from "react";
 import { Skills, type Skill } from "../src/skills";
 import { createRoot } from "react-dom/client";
@@ -18,5 +20,7 @@ function SkillHarness() {
   const [skills, setSkills] = useState<Skill[]>([]);
   return <div style={{padding: 24}}><Skills skills={skills} using={null} use={name => {document.title = `Selected ${name}`;}} call={callApi} onChange={() => {void callApi("/api/skills", "GET").then(result => setSkills(result.skills));}} onChat={() => {document.title = "Chat skill-authoring";}} /></div>;
 }
+const connectionCards = <Session.Provider value={{outside: null, ask: () => {}, openControls: area => {document.title = `Opened ${area}`;}}}><div style={{padding: 24}}><ToolCard name="connections_guide" parameters={{}} status="complete" result={JSON.stringify({access_verified: false, requests: [{capability: "gmail_read", status: "registered_unverified", minimum_services_for_this_request: ["gmail"], minimum_write_services_for_this_request: [], currently_configured_read_services: ["gmail", "calendar", "drive"], currently_configured_write_services: [], next: "Review selected services in Connections. Sign in only through the direct controls.", effect_boundary: "Use read-only access and selected labels separately from OAuth consent."}]})} /></div></Session.Provider>;
+const connectionsPage = <div style={{padding: 24}}><ConnectionGuideEntry onChat={() => {document.title = "Chat connection-guide";}} /><Google status={{state: "signed_out", services: [], reason: ""}} call={callApi} onChange={() => {}} /><Connections connections={[]} call={callApi} onChange={() => {}} /></div>;
 const contextArea = location.search.includes("recovery") ? "recovery" : "memory";
-createRoot(document.getElementById("root")!).render(location.search.includes("skill-cards") ? skillCards : location.search.includes("skills") ? <SkillHarness /> : location.search.includes("context-cards") ? contextCards : location.search.includes("context") ? <WorkspacePanel area={contextArea} call={callApi} onChange={() => {}} onChat={() => {document.title = `Chat ${contextArea}`;}} /> : location.search.includes("cards") ? chatCards : <JobsPanel call={callApi} onChange={() => {}} />);
+createRoot(document.getElementById("root")!).render(location.search.includes("connection-cards") ? connectionCards : location.search.includes("connections") ? connectionsPage : location.search.includes("skill-cards") ? skillCards : location.search.includes("skills") ? <SkillHarness /> : location.search.includes("context-cards") ? contextCards : location.search.includes("context") ? <WorkspacePanel area={contextArea} call={callApi} onChange={() => {}} onChat={() => {document.title = `Chat ${contextArea}`;}} /> : location.search.includes("cards") ? chatCards : <JobsPanel call={callApi} onChange={() => {}} />);

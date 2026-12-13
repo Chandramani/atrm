@@ -14,7 +14,7 @@ export const ToolNotes = React.createContext<Record<string, { subagent?: number 
 
 // What a drawn interface needs from the page: whether the session has read outside content, and
 // how to send a follow-up question on the user's behalf.
-export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void; openControls?: (area: "memory" | "recovery" | "skills") => void }>({
+export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void; openControls?: (area: "memory" | "recovery" | "skills" | "connections") => void }>({
   outside: null,
   ask: () => {},
 });
@@ -383,7 +383,24 @@ function SkillDraftCard(props: ToolProps) {
   </Shell>;
 }
 
+function ConnectionGuidanceCard(props: ToolProps) {
+  const titles: Record<string, string> = {gmail_read: "Read Gmail", calendar_read: "Read Calendar", drive_read: "Read Drive", calendar_write: "Change Calendar events", drive_write: "Create or update supported Drive files", mcp_tools: "Use selected MCP tools"};
+  const states: Record<string, string> = {not_configured: "Not configured", configuration_change_needed: "Review service selection in Connections", registered_unverified: "Tool registered; access unverified", not_registered_in_session: "Tool not registered in this session", cached_registration_unverified: "Cached tool registration; access unverified", blocked_by_allowlist: "Blocked by the configured tool allowlist", not_registered_in_cached_session: "No matching tool in cached registration"};
+  const parsed = parseResult(props.result), data = parsed.data ?? {};
+  const session = React.useContext(Session);
+  return <Shell name={props.name} status={props.status} parsed={parsed} open summary={<span>{props.status !== "complete" ? "Inspecting local metadata…" : "Local guidance · access unverified"}</span>}>
+    {parsed.quarantined ? <Quarantined data={data} /> : parsed.failed ? null : <><p>No live access check, sign-in or permission change was performed.</p>
+      {data.google && <p>Google: {data.google.configured ? "configured" : "not configured"}. Requested read services: {data.google.requested_read_services.join(", ") || "None"}. Configured writes: {data.google.configured_write_services.join(", ") || "None"}. Sign-in status was not inspected.</p>}
+      {data.mcp_servers?.map((server: any) => <article className="job-card" key={server.name}><h3>{server.name}</h3><p>Cached status: {server.status}. This is not a fresh availability check.</p><p>{server.allowed_tools === null ? "No explicit tool allowlist configured" : `${server.allowed_tools.length} tools explicitly admitted`}</p></article>)}
+      {data.requests?.map((request: any, i: number) => <article className="job-card" key={i}><h3>{titles[request.capability] ?? request.capability.replaceAll("_", " ")}{request.server ? ` · ${request.server}` : ""}</h3><p>{states[request.status] ?? request.status.replaceAll("_", " ")}</p>{request.minimum_services_for_this_request && <p>Minimum service selection for this request: {request.minimum_services_for_this_request.join(", ")}. Writes: {request.minimum_write_services_for_this_request?.join(", ") || "None"}.</p>}{request.blocked_by_allowlist?.length > 0 && <p>Blocked by exact tool allowlist: {request.blocked_by_allowlist.join(", ")}</p>}{request.currently_configured_read_services && <p>Currently configured reads: {request.currently_configured_read_services.join(", ") || "None"}. Writes: {request.currently_configured_write_services?.join(", ") || "None"}. These are settings, not verified grants.</p>}<p>{request.next}</p>{request.backend_boundaries && <p>{request.backend_boundaries}</p>}<p>{request.effect_boundary ?? request.caveat}</p></article>)}
+      <details><summary>Local policy and exact capability details</summary><pre className="atrm-pre">{JSON.stringify(data, null, 2)}</pre></details>
+      {session.openControls && <button className="atrm-button" onClick={() => session.openControls?.("connections")}>Open Connections to review access</button>}
+    </>}
+  </Shell>;
+}
+
 const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
+  connections_inspect: ConnectionGuidanceCard, connections_guide: ConnectionGuidanceCard,
   skills_inspect: SkillDraftCard, skills_draft: SkillDraftCard, skills_drafts: SkillDraftCard, skills_install: SkillDraftCard,
   memory_inspect: ContextReviewCard, memory_correct: ContextReviewCard, memory_forget: ContextReviewCard, recovery_inspect: ContextReviewCard, recovery_review: ContextReviewCard,
   jobs_prepare_search: JobSearchCard, jobs_collect: JobSearchCard, jobs_collection_status: JobSearchCard, jobs_shortlist: JobSearchCard, jobs_pipeline: JobSearchCard, jobs_save_profile: JobSearchCard, jobs_mark: JobSearchCard,
