@@ -10,7 +10,7 @@ import {
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { Approval, Session, ToolCard, ToolNotes } from "./cards";
-import { type Connection, Connections } from "./connections";
+import { type Connection, Connections, ConnectionGuideEntry } from "./connections";
 import { Google, type GoogleStatus } from "./google";
 import { Model, type ModelStatus } from "./model";
 import { type Skill, Skills } from "./skills";
@@ -454,6 +454,7 @@ function Drawer({ view, close, info, session, call, onChange, dark, toggleTheme,
       {["memory", "operations", "recovery", "grants"].includes(view) ? <WorkspacePanel key={view} onChat={view === "memory" || view === "recovery" ? () => { setSkill(view === "memory" ? "memory-review" : "recovery-review"); close(); } : undefined} area={view as "jobs" | "memory" | "operations" | "recovery" | "grants"} call={call} onChange={onChange} /> : null}
       {view === "connections" ? (
         <>
+          <ConnectionGuideEntry onChat={() => { setSkill("connection-guide"); close(); }} />
           <Google status={info.google_status} call={call} onChange={onChange} />
           <Connections connections={info.connections ?? []} call={call} onChange={onChange} />
         </>

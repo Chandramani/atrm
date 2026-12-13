@@ -7,6 +7,7 @@ refer to it by name.
 
 import json
 import re
+from copy import deepcopy
 from pathlib import Path
 
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,40}")
@@ -230,3 +231,34 @@ def save_model(path, provider, model, *, engine="api"):
     document["engine"] = engine
     document["model"] = model
     path.write_text(tomlkit.dumps(document))
+
+
+def capability_snapshot(config, registry, connected=None, failed=None):
+    """Secret-free Connections metadata. No credentials, token storage or network checks."""
+    google = config.get('google') or {}
+    configured = bool(google)
+    requested = [service for service in GOOGLE_SERVICES if service in google.get('services', GOOGLE_SERVICES)] if configured else []
+    writes = [service for service in ('calendar', 'drive') if service in google.get('write_services', [])]
+    registered = {name: {'name': name, 'approval_required': tool.requires_approval,
+                         'network': tool.network, 'private_results': tool.private,
+                         'outside_content': tool.untrusted, 'in_current_scope': registry.in_scope(name)}
+                  for name, tool in registry.tools.items() if not name.startswith('connections_')}
+    servers = []
+    for name, block in config.get('mcp_servers', {}).items():
+        # Do not pass credential-bearing URLs, commands, arguments, environment or headers
+        # into the view. Reuse the same describe function as the Connections screen.
+        safe = deepcopy({key: block[key] for key in (*LISTS, *FLAGS, 'private', 'allowed_tools', 'transport') if key in block})
+        safe['auth'] = 'oauth' if block.get('auth') == 'oauth' else 'none'
+        if block.get('headers'):
+            safe['headers'] = {'present': True}
+        view = describe(name, safe, connected, {key: 'Connection previously failed; details withheld' for key in (failed or {})})
+        servers.append({key: view[key] for key in ('name', 'transport', 'auth', 'status', 'tools', 'allowed_tools',
+                                                   'read_only_tools', 'auto_approve_tools', 'local_only', 'trusted', 'private')})
+    return {'google': {'configured': configured, 'requested_read_services': requested,
+                       'configured_write_services': writes,
+                       'registered_tools': [name for name in registered if name.startswith(('gmail_', 'calendar_', 'drive_', 'google_action_'))],
+                       'access_verified': False, 'sign_in_status': 'not_inspected'},
+            'mcp_servers': servers, 'registered_tools': list(registered.values()),
+            'scope': sorted(registry.scope) if registry.scope is not None else None,
+            'limits': 'Local configuration and cached registrations only; registration does not prove current access or provider availability.',
+            'effects': 'No token inspection, credential read, probe, sign-in, model call or settings change'}

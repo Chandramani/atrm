@@ -931,6 +931,8 @@ async def _open_session(config, base, name, approve, *, journal, attended=True, 
             if config.get("subagents", True):
                 agent.enable_delegation(helper_model(config, config.get("subagent_model")),
                                         config.get("subagent_max_steps", 10), config.get("max_subagents", 8))
+            from .connection_tools import connection_tools
+            connection_tools(registry, config, connections)
             from .skill_tools import skill_tools
             skill_tools(registry, base / config.get("skills_dir", "skills"), state_dir(base) / "skill-drafts.sqlite")
             # Migrate before ask() can compact away the legacy call identity.

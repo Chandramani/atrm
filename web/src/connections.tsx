@@ -179,3 +179,8 @@ export function Connections({ connections, call, onChange }: {
     </section>
   );
 }
+
+
+export function ConnectionGuideEntry({ onChat }: { onChat: () => void }) {
+  return <section className="work-form"><h2>Ask what access your task needs</h2><p>ATRM can explain configured capabilities and minimum relevant permissions. It will not test connections, sign in or change access for you.</p><button className="work-primary" onClick={onChat}>Discuss connection needs in chat</button></section>;
+}
