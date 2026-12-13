@@ -41,6 +41,8 @@ UNKNOWN = ("Outcome unknown: this call was interrupted and no result was recorde
 
 # The workspace file tools. Any of them can repeat another's effect on the same files, but none can
 # repeat an effect on a remote service. Every other side-effecting tool is treated as remote.
+READ_ONLY_RECOVERY = frozenset({"google_action_reconcile", "google_action_check"})
+
 LOCAL_WRITES = frozenset({"write_file", "append_file", "edit_file"})
 
 
@@ -233,6 +235,8 @@ class RunJournal:
         (action_id) as an open managed call: that retry is left to the authoritative record, which
         reconciles it read-only.
         """
+        if name in READ_ONLY_RECOVERY:
+            return None  # Host-registered lookup tools cannot repeat an external effect.
         with self.tx() as db:
             rows = db.execute("SELECT * FROM calls WHERE session=? AND side_effect=1 AND resolution IS NULL "
                               "AND (state IN ('confirmed','unobserved') OR (state='dispatched' AND run IS NOT ?)) "

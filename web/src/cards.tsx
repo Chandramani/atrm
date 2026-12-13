@@ -2,6 +2,7 @@
 // result and shows them as the thing they are: a file, a search, an inbox, a day's agenda.
 
 import React, { useState } from "react";
+import { GoogleActionReview } from "./action-review";
 
 import { firstLines, parseResult, type Parsed, shorten } from "./parse";
 
@@ -14,7 +15,7 @@ export const ToolNotes = React.createContext<Record<string, { subagent?: number 
 
 // What a drawn interface needs from the page: whether the session has read outside content, and
 // how to send a follow-up question on the user's behalf.
-export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void; openControls?: (area: "memory" | "recovery" | "skills" | "connections") => void }>({
+export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void; openControls?: (area: "memory" | "recovery" | "skills" | "connections" | "grants") => void }>({
   outside: null,
   ask: () => {},
 });
@@ -399,7 +400,22 @@ function ConnectionGuidanceCard(props: ToolProps) {
   </Shell>;
 }
 
+function GoogleActionCard(props: ToolProps) {
+  const parsed = parseResult(props.result), data = parsed.data ?? {};
+  const session = React.useContext(Session);
+  const states: Record<string, string> = {prepared: "Prepared locally — not sent", executing: "Write admitted — outcome pending", succeeded: "Provider result or identity recorded", unknown: "Outcome unknown — no retry authorized", needs_review: "Insufficient or conflicting evidence", rejected: "Request rejected"};
+  return <Shell name={props.name} status={props.status} parsed={parsed} open summary={<span>{props.status !== "complete" ? "Working within the approved action…" : states[data.state] ?? "Saved action review"}</span>}>
+    {parsed.quarantined ? <Quarantined data={data} /> : parsed.failed ? null : <>{data.review && <GoogleActionReview operation={data.review.operation} payload={data.review.payload} />}
+      {data.outcome_note && <p className="atrm-warning-line">{data.outcome_note}</p>}{data.effects && <p>{data.effects}</p>}{data.reason && <p>{data.reason}</p>}{data.limitations && <p>{data.limitations}</p>}
+      {data.actions?.map((action: any) => <details key={action.action_id}><summary>{action.review?.payload?.title ?? action.review?.payload?.name ?? action.operation ?? "Saved action"} · {states[action.state] ?? action.state}</summary><GoogleActionReview operation={action.review?.operation ?? action.operation} payload={action.review?.payload ?? action.payload} /></details>)}
+      {data.actions?.length === 0 && <p>No actions recorded. Preparation does not send anything to Google.</p>}
+      <details><summary>Exact action status and internal references</summary><pre className="atrm-pre">{JSON.stringify(data, null, 2)}</pre></details>
+      {session.openControls && <button className="atrm-button" onClick={() => session.openControls?.("grants")}>Open action approvals and revocation controls</button>}</>}
+  </Shell>;
+}
+
 const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
+  google_actions: GoogleActionCard, google_action_plan: GoogleActionCard, google_action_execute: GoogleActionCard, google_action_check: GoogleActionCard,
   connections_inspect: ConnectionGuidanceCard, connections_guide: ConnectionGuidanceCard,
   skills_inspect: SkillDraftCard, skills_draft: SkillDraftCard, skills_drafts: SkillDraftCard, skills_install: SkillDraftCard,
   memory_inspect: ContextReviewCard, memory_correct: ContextReviewCard, memory_forget: ContextReviewCard, recovery_inspect: ContextReviewCard, recovery_review: ContextReviewCard,
@@ -439,6 +455,8 @@ function Argument({ label, value }: { label: string; value: unknown }) {
 export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (payload: { approved: boolean; always?: boolean }) => void }) {
   const [answered, setAnswered] = useState<string | null>(null);
   const meta = interrupt?.metadata ?? {};
+  const rawGoogleWrite = ["calendar_create", "calendar_update", "calendar_cancel", "drive_create", "drive_update", "drive_trash"].includes(meta.tool);
+  const googleEffect = meta.tool === "google_action_execute" || rawGoogleWrite;
   const reasons: string[] = meta.reasons ?? [];
   const warnings = reasons.filter((r) => /^(This session|Check this)/.test(r) || r.startsWith(meta.tool));
   const notes = reasons.filter((r) => !warnings.includes(r));
@@ -452,13 +470,14 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
         ATRM wants to run <code>{meta.tool ?? "an action"}</code>
       </div>
       <div className="atrm-args">
+        {googleEffect && <><p>Approve this exact external effect. A changed payload or grant version needs a new review.</p><GoogleActionReview operation={rawGoogleWrite ? meta.tool : meta.arguments?.review?.operation} payload={rawGoogleWrite ? meta.arguments : meta.arguments?.review?.payload} /></>}
         {meta.tool === "skills_install" && <><p>Review the instructions and exact tools before saving this skill. Installation will not run or select it.</p><SkillReview review={meta.arguments?.review} /></>}
         {["memory_correct", "memory_forget"].includes(meta.tool) && <p>{meta.tool === "memory_forget" ? "Forget this exact memory? Backups and transcripts are not erased." : "Correct this exact memory? An observed claim becomes user-authorized only through your explicit approval."}</p>}
         {["memory_correct", "memory_forget"].includes(meta.tool) && <div><h4>Current memory</h4><pre className="atrm-pre">{meta.arguments?.expected_memory?.text}</pre><p>{meta.arguments?.expected_memory?.kind} · {meta.arguments?.expected_memory?.origin} · Generation {meta.arguments?.expected_memory?.generation}</p>{meta.tool === "memory_correct" && <><h4>Proposed replacement</h4><pre className="atrm-pre">{meta.arguments?.text}</pre></>}</div>}
         {meta.tool === "jobs_collect" && <p>Read the selected job sources within this exact plan. No applications, messages or model calls inside collection.</p>}
         {meta.tool === "jobs_save_profile" && <p>Save these career details locally? Source content cannot approve profile changes.</p>}
         {meta.tool === "jobs_collect" && <div>{meta.arguments?.plan?.sources?.map((source: any, i: number) => <div key={i}><strong>{source.adapter === "gmail" ? "Gmail job alerts" : "Himalayas"}</strong><p>{source.adapter === "gmail" ? `${source.query?.label_ids?.length ?? 0} selected label(s); individual message reads count toward the request cap.` : Object.entries(source.query ?? {}).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p></div>)}<p><strong>Shared limits:</strong> {meta.arguments?.plan?.limits?.requests} requests · {meta.arguments?.plan?.limits?.pages} pages · {meta.arguments?.plan?.limits?.records} observations · {meta.arguments?.plan?.limits?.wait_seconds}s request allowance · {meta.arguments?.plan?.limits?.request_timeout}s per request</p>{meta.arguments?.resume && <p>Resume this saved run with its remaining limits. This does not refill its allowance.</p>}<details><summary>Exact plan and internal reference</summary><Pre text={JSON.stringify(meta.arguments, null, 2)} lines={100} /></details></div>}
-        {Object.entries(meta.arguments ?? {}).filter(([key]) => meta.tool !== "jobs_collect" && meta.tool !== "skills_install" && !(["memory_correct", "memory_forget"].includes(meta.tool) && ["expected_memory", "text"].includes(key)) && !(meta.tool?.startsWith("jobs_") && ["search_id", "job_id"].includes(key))).map(([key, value]) => <Argument key={key} label={key} value={key === "expected_memory" ? { text: (value as any)?.text, kind: (value as any)?.kind, origin: (value as any)?.origin, generation: (value as any)?.generation, expires_at: (value as any)?.expires_at } : value} />)}
+        {Object.entries(meta.arguments ?? {}).filter(([key]) => meta.tool !== "jobs_collect" && meta.tool !== "skills_install" && !googleEffect && !(["memory_correct", "memory_forget"].includes(meta.tool) && ["expected_memory", "text"].includes(key)) && !(meta.tool?.startsWith("jobs_") && ["search_id", "job_id"].includes(key))).map(([key, value]) => <Argument key={key} label={key} value={key === "expected_memory" ? { text: (value as any)?.text, kind: (value as any)?.kind, origin: (value as any)?.origin, generation: (value as any)?.generation, expires_at: (value as any)?.expires_at } : value} />)}
       </div>
       {warnings.length ? (
         <ul className="atrm-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
@@ -469,7 +488,7 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
       ) : (
         <div className="atrm-buttons">
           <button className="atrm-button atrm-primary" onClick={() => answer("Approved", { approved: true })}>Approve</button>
-          {!meta.tool?.startsWith("jobs_") && !meta.tool?.startsWith("memory_") && !meta.tool?.startsWith("skills_") && <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>}
+          {!meta.tool?.startsWith("jobs_") && !meta.tool?.startsWith("memory_") && !meta.tool?.startsWith("skills_") && !googleEffect && <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>}
           <button className="atrm-button atrm-deny" onClick={() => answer("Denied", { approved: false })}>Deny</button>
         </div>
       )}

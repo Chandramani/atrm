@@ -1,5 +1,8 @@
 # Calendar and Drive actions
 
+For the chat-led path, exact approval cards and recovery boundaries, see
+[Agent-led Calendar and Drive actions](agent-led-actions.md).
+
 ## Enable writes
 
 In Connections → Google, tick Calendar actions and/or Drive actions, save, and
@@ -20,7 +23,8 @@ Drive write scope is intentionally not requested.
 
 Every mutation passes the existing Registry approval and outside-content checks.
 An `action_id` binds operation, arguments and Google sign-in in a private SQLite
-ledger. The model must reuse it after errors. Changed arguments under an existing
+ledger. The agent-led facade generates this ID internally and reuses it after errors.
+Legacy raw callers must supply and reuse their own ID. Changed arguments under an existing
 ID are rejected. A fresh ID with exactly the same arguments as a non-rejected
 action is refused for 24 hours. Different wording is not semantically deduplicated.
 
@@ -76,7 +80,10 @@ call's outcome as unknown together with what this action store says for its `act
 store stays the only record of Google effects. Retrying with the same `action_id` is decided by this
 store; a Google write with a new `action_id` is refused while an earlier Google write in the same
 session is `executing`, `unknown` or `needs_review` here, until it is inspected and released with
-`atrm recovery resolve`. Inspect with `google_action_status` and retry only with the same `action_id`.
+`atrm recovery resolve`. Inspect with `google_action_status`. The chat-led `google_action_execute` never retries
+an uncertain action; request `google_action_check` for a separate read-only create
+lookup. Read-only reconciliation remains available while uncertain writes block new
+effects. Existing per-action grants are enforced even when global strict mode is off.
 
 ## Verified behavior
 
