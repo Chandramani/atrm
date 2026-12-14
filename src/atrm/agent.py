@@ -208,7 +208,8 @@ NOT_FOR_CHILDREN = ("delegate", "save_note", "present", "drawing_guide",
                     "memory_inspect", "recovery_inspect", "recovery_review",
                     "skills_inspect", "skills_draft", "skills_drafts", "skills_install",
                     "connections_inspect", "connections_guide",
-                    "google_actions", "google_action_plan", "google_action_execute", "google_action_check")
+                    "google_actions", "google_action_plan", "google_action_execute", "google_action_check",
+                    "runtime_inspect", "runtime_prepare", "runtime_compare", "runtime_review")
 
 
 async def compact(client, model, messages, notes=None, keep_recent=2, usage=None, budget=None):

@@ -15,9 +15,13 @@ available. `atrm ops reconcile ACTION_ID` explicitly reads provider evidence for
 create while paused, using an already configured sign-in; it never signs in automatically or writes
 to the provider. `atrm ops resume` explicitly permits new admissions after inspection.
 
-The host-only reviewed profile workflow supports **only max_steps**, bounded by the existing host
+The reviewed profile workflow supports **only max_steps**, bounded by the existing host
 configuration. It cannot change credentials, connector permissions, approval grants or application
-code, and no model tool exposes these operational commands:
+code. Chat can inspect, prepare, compare offline and record an exact approved review through
+the [runtime-review skill](agent-led-runtime.md). Pause, resume, activation and rollback remain
+direct CLI/web controls; no runtime chat tool exposes them:
+
+The equivalent direct CLI path is:
 
 1. `atrm ops prepare --max-steps 2` returns an immutable candidate ID.
 2. `atrm ops evaluate CANDIDATE` saves fixed baseline and candidate contract results and returns an evaluation ID.

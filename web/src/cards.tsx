@@ -1,3 +1,4 @@
+import { RuntimeReview } from "./runtime-review";
 // The cards ATRM's tool calls are drawn as. Each takes the tool's arguments and its
 // result and shows them as the thing they are: a file, a search, an inbox, a day's agenda.
 
@@ -15,7 +16,7 @@ export const ToolNotes = React.createContext<Record<string, { subagent?: number 
 
 // What a drawn interface needs from the page: whether the session has read outside content, and
 // how to send a follow-up question on the user's behalf.
-export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void; openControls?: (area: "memory" | "recovery" | "skills" | "connections" | "grants") => void }>({
+export const Session = React.createContext<{ outside: string | null; ask: (text: string) => void; openControls?: (area: "memory" | "recovery" | "skills" | "connections" | "grants" | "operations") => void }>({
   outside: null,
   ask: () => {},
 });
@@ -400,6 +401,24 @@ function ConnectionGuidanceCard(props: ToolProps) {
   </Shell>;
 }
 
+function RuntimeCard(props: ToolProps) {
+  const parsed = parseResult(props.result), data = parsed.data ?? {};
+  const session = React.useContext(Session);
+  return <Shell name={props.name} status={props.status} parsed={parsed} open summary={<span>{data.status?.replaceAll("_", " ") ?? "Local runtime inspection"}</span>}>
+    {parsed.quarantined ? <Quarantined data={data} /> : parsed.failed ? null : <>
+      {data.candidate_id && <RuntimeReview review={data} />}
+      {data.operations && <p>{data.operations.compatibility === "unsupported" ? "State needs direct inspection" : data.operations.paused ? "New work is paused — use direct controls to resume" : "Admissions enabled"} · Effective limit: {data.operations.effective_max_steps ?? "Unknown"} steps</p>}
+      {data.findings && <p>{data.findings.length} retained findings. Unknown outcomes require inspection, not automatic repair.</p>}
+      {data.candidates?.map((r: any) => <details key={r.candidate_id ?? r.artifact_id}><summary>{r.compatible ? `Proposal: ${r.requested_max_steps} requested steps` : "Incompatible saved proposal"}</summary>{r.compatible ? <RuntimeReview review={r} /> : <p>{r.reason}</p>}</details>)}
+      {data.approved !== undefined && <p>{data.approved ? "Approved review recorded — no activation performed." : "Rejection recorded — no activation authorized."}</p>}
+      {data.effects && <p>{data.effects}</p>}{data.limits && <p>{data.limits}</p>}
+      {data.truncated && Object.values(data.truncated).some(Boolean) && <p>Saved inventory is truncated. Do not guess a missing proposal or comparison.</p>}
+      <details><summary>Exact records and internal references</summary><pre className="atrm-pre">{JSON.stringify(data, null, 2)}</pre></details>
+      {session.openControls && <button className="atrm-button" onClick={() => session.openControls?.("operations")}>Open direct Runtime controls</button>}
+    </>}
+  </Shell>;
+}
+
 function GoogleActionCard(props: ToolProps) {
   const parsed = parseResult(props.result), data = parsed.data ?? {};
   const session = React.useContext(Session);
@@ -415,6 +434,7 @@ function GoogleActionCard(props: ToolProps) {
 }
 
 const CARDS: Record<string, (props: ToolProps) => React.ReactElement> = {
+  runtime_inspect: RuntimeCard, runtime_prepare: RuntimeCard, runtime_compare: RuntimeCard, runtime_review: RuntimeCard,
   google_actions: GoogleActionCard, google_action_plan: GoogleActionCard, google_action_execute: GoogleActionCard, google_action_check: GoogleActionCard,
   connections_inspect: ConnectionGuidanceCard, connections_guide: ConnectionGuidanceCard,
   skills_inspect: SkillDraftCard, skills_draft: SkillDraftCard, skills_drafts: SkillDraftCard, skills_install: SkillDraftCard,
@@ -470,6 +490,8 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
         ATRM wants to run <code>{meta.tool ?? "an action"}</code>
       </div>
       <div className="atrm-args">
+        {meta.tool === "runtime_compare" && <><p>Run the fixed scripted offline contracts for this saved proposal and its baseline? This writes local comparison evidence, makes no live provider or model calls, and does not activate anything.</p><RuntimeReview review={meta.arguments?.review} /><details><summary>Exact saved proposal</summary><pre className="atrm-pre">{JSON.stringify(meta.arguments, null, 2)}</pre></details></>}
+        {meta.tool === "runtime_review" && <><p>Record decision: <strong>{meta.arguments?.decision}</strong>. This records a review only; it does not activate or resume work.</p><RuntimeReview review={meta.arguments?.review} /><details><summary>Exact bound proposal and comparison</summary><pre className="atrm-pre">{JSON.stringify(meta.arguments, null, 2)}</pre></details></>}
         {googleEffect && <><p>Approve this exact external effect. A changed payload or grant version needs a new review.</p><GoogleActionReview operation={rawGoogleWrite ? meta.tool : meta.arguments?.review?.operation} payload={rawGoogleWrite ? meta.arguments : meta.arguments?.review?.payload} /></>}
         {meta.tool === "skills_install" && <><p>Review the instructions and exact tools before saving this skill. Installation will not run or select it.</p><SkillReview review={meta.arguments?.review} /></>}
         {["memory_correct", "memory_forget"].includes(meta.tool) && <p>{meta.tool === "memory_forget" ? "Forget this exact memory? Backups and transcripts are not erased." : "Correct this exact memory? An observed claim becomes user-authorized only through your explicit approval."}</p>}
@@ -477,7 +499,7 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
         {meta.tool === "jobs_collect" && <p>Read the selected job sources within this exact plan. No applications, messages or model calls inside collection.</p>}
         {meta.tool === "jobs_save_profile" && <p>Save these career details locally? Source content cannot approve profile changes.</p>}
         {meta.tool === "jobs_collect" && <div>{meta.arguments?.plan?.sources?.map((source: any, i: number) => <div key={i}><strong>{source.adapter === "gmail" ? "Gmail job alerts" : "Himalayas"}</strong><p>{source.adapter === "gmail" ? `${source.query?.label_ids?.length ?? 0} selected label(s); individual message reads count toward the request cap.` : Object.entries(source.query ?? {}).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p></div>)}<p><strong>Shared limits:</strong> {meta.arguments?.plan?.limits?.requests} requests · {meta.arguments?.plan?.limits?.pages} pages · {meta.arguments?.plan?.limits?.records} observations · {meta.arguments?.plan?.limits?.wait_seconds}s request allowance · {meta.arguments?.plan?.limits?.request_timeout}s per request</p>{meta.arguments?.resume && <p>Resume this saved run with its remaining limits. This does not refill its allowance.</p>}<details><summary>Exact plan and internal reference</summary><Pre text={JSON.stringify(meta.arguments, null, 2)} lines={100} /></details></div>}
-        {Object.entries(meta.arguments ?? {}).filter(([key]) => meta.tool !== "jobs_collect" && meta.tool !== "skills_install" && !googleEffect && !(["memory_correct", "memory_forget"].includes(meta.tool) && ["expected_memory", "text"].includes(key)) && !(meta.tool?.startsWith("jobs_") && ["search_id", "job_id"].includes(key))).map(([key, value]) => <Argument key={key} label={key} value={key === "expected_memory" ? { text: (value as any)?.text, kind: (value as any)?.kind, origin: (value as any)?.origin, generation: (value as any)?.generation, expires_at: (value as any)?.expires_at } : value} />)}
+        {Object.entries(meta.arguments ?? {}).filter(([key]) => meta.tool !== "jobs_collect" && meta.tool !== "skills_install" && !googleEffect && !meta.tool?.startsWith("runtime_") && !(["memory_correct", "memory_forget"].includes(meta.tool) && ["expected_memory", "text"].includes(key)) && !(meta.tool?.startsWith("jobs_") && ["search_id", "job_id"].includes(key))).map(([key, value]) => <Argument key={key} label={key} value={key === "expected_memory" ? { text: (value as any)?.text, kind: (value as any)?.kind, origin: (value as any)?.origin, generation: (value as any)?.generation, expires_at: (value as any)?.expires_at } : value} />)}
       </div>
       {warnings.length ? (
         <ul className="atrm-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
@@ -488,7 +510,7 @@ export function Approval({ interrupt, onAnswer }: { interrupt: any; onAnswer: (p
       ) : (
         <div className="atrm-buttons">
           <button className="atrm-button atrm-primary" onClick={() => answer("Approved", { approved: true })}>Approve</button>
-          {!meta.tool?.startsWith("jobs_") && !meta.tool?.startsWith("memory_") && !meta.tool?.startsWith("skills_") && !googleEffect && <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>}
+          {!meta.tool?.startsWith("jobs_") && !meta.tool?.startsWith("memory_") && !meta.tool?.startsWith("skills_") && !googleEffect && !meta.tool?.startsWith("runtime_") && <button className="atrm-button" onClick={() => answer("Approved for this session", { approved: true, always: true })}>Always this session</button>}
           <button className="atrm-button atrm-deny" onClick={() => answer("Denied", { approved: false })}>Deny</button>
         </div>
       )}
