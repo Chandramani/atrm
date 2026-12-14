@@ -328,3 +328,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
 .jobs-flow a { color:var(--atrm-accent); text-decoration:underline; }
 
 @media(max-width:600px) { .jobs-flow .job-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); overflow:visible; }.jobs-flow .job-steps button { white-space:normal; padding:10px 8px; } }
+
+/* Workflow choice is visible without turning chat into a setup wizard. */
+.atrm-routing { margin:12px 20px; padding:12px 16px; border:1px solid var(--atrm-line); border-radius:10px; font-size:13px; }
+.atrm-routing label { display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-weight:600; }
+.atrm-routing select { max-width:100%; padding:7px 10px; color:inherit; background:var(--atrm-bg); border:1px solid var(--atrm-line); border-radius:6px; }
+.atrm-routing p { margin:8px 0; }
+.atrm-routing [role="group"] > div { margin:8px 0; }
+.atrm-routing details { margin-top:8px; }
+.atrm-routing summary { cursor:pointer; }

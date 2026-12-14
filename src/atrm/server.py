@@ -123,7 +123,9 @@ class Thread:
         """Turn one thing the agent did into the AG-UI events that describe it."""
         sub = f"{self.thread_id}-sub-{event['subagent']}" if event.get("subagent") else None
         kind = event["type"]
-        if kind == "text":
+        if kind == "routing":
+            self.emit(StateSnapshotEvent(snapshot=self.state()))
+        elif kind == "text":
             if not event["text"].strip() or sub:
                 return  # a sub-agent's reply is shown on its own card, as the result of the delegate call
             message = str(uuid.uuid4())
@@ -189,16 +191,17 @@ class Thread:
         live, taint = self.live, self.live.taint
         return {"session": self.name, "engine": live.config.get("engine", "api"), "model": live.config["model"],
                 "outside_content": taint.source, "private_data": taint.private,
-                "tools": copy.deepcopy(self.tools), "usage": dict(self.usage)}
+                "tools": copy.deepcopy(self.tools), "usage": dict(self.usage),
+                "routing": getattr(live, "routing", None)}
 
     # ------------------------------------------------------------ running a task
 
-    def start(self, task, skill=None):
+    def start(self, task, skill=None, **routing):
         if self.task and not self.task.done():
             raise RuntimeError("ATRM is still working on the previous message in this conversation.")
         while not self.queue.empty():  # what a stopped run left behind, with nobody listening
             self.queue.get_nowait()
-        self.task = asyncio.create_task(self._run(task, skill))
+        self.task = asyncio.create_task(self._run(task, skill, **routing))
 
     async def stop(self):
         """Stop the task in progress: the model call, the tool or the sub-agents it is waiting on,
@@ -215,9 +218,9 @@ class Thread:
         self.queue.put_nowait(("stopped", None))
         return True
 
-    async def _run(self, task, skill):
+    async def _run(self, task, skill, **routing):
         try:
-            result = await self.live.ask(task, skill)
+            result = await self.live.ask(task, skill, **routing)
             used = result.usage
             cost = used.cost(self.live.pricing)
             self.usage = {"engine": self.live.config.get("engine", "api"),
@@ -429,7 +432,10 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
                 skill = props.get("skill") or None
                 if skill and skill not in thread.live.skills:
                     raise RuntimeError(f"Unknown skill: {skill}.")
-                thread.start(task, skill)
+                mode = props.get("routing_mode", "auto")
+                if mode not in ("auto", "manual"):
+                    raise RuntimeError("Routing mode must be auto or manual")
+                thread.start(task, skill, routing_mode=mode, routing_choice=props.get("routing_choice"))
             body = thread.stream(run_input.run_id, encoder)
         except cli.UserError as error:
             body = failed(str(error))
@@ -489,7 +495,8 @@ def create_app(config, base, token=None, dev_origin=None, live_factory=None, max
             yield encoder.encode(StateSnapshotEvent(snapshot={
                 "session": path.stem, "model": config["model"], "outside_content": cli.session_taint(path),
                 "private_data": bool(history), "tools": thread.tools if thread else {},
-                "usage": thread.usage if thread else {}}))
+                "usage": thread.usage if thread else {},
+                "routing": getattr(thread.live, "routing", None) if thread and thread.live else None}))
             yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_input.run_id,
                                                   outcome=RunFinishedSuccessOutcome(type="success")))
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import anthropic
 
 from . import providers
-from .agent import Agent, Usage, compact
+from .agent import Agent, Run, Usage, compact
 from .budget import BudgetError, BudgetLedger, BudgetPolicy
 from .children import ChildConflict, ChildJobs
 from .context import Scratchpad, scratch_tools
@@ -628,8 +628,17 @@ def memory_command(args, base):
         raise UserError(str(exc)) from None
 
 
-def show_context(agent, task, skill, registry):
+def show_context(agent, task, skill, registry, routing_mode="auto"):
     """What would be sent for this task, without calling the model."""
+    from .routing import SkillRouter
+    route, task, skill = SkillRouter().select(task, agent.skills, skill, routing_mode)
+    print(f"Workflow: {skill or route['status']} ({route['status']})")
+    if route['status'] == 'clarify':
+        print(route['message'])
+        for row in route['choices']:
+            print(f"  {row['name']}: {row['description']}")
+        print("No model request or tools would run until the workflow is chosen.")
+        return 4
     text = agent.system(skill)
     registry.scope = agent.skills[skill].get("tools") if skill else None  # a skill limits the tools, as in a run
     definitions = agent.tools_for(task, skill)
@@ -713,9 +722,33 @@ class Live:
         save_session(name, history, tainted=self.taint.source)
         self.note(f"History summarised to save space. The full transcript is in {name.name}.")
 
-    async def ask(self, task, skill=None, compact_first=False, *, completion=None):
+    async def ask(self, task, skill=None, compact_first=False, *, completion=None, routing_mode="auto", routing_choice=None):
         """Run one task in this session: summarise first if the history is long, save after every
         step, and leave a one-line record of the run in memory."""
+        from .routing import SkillRouter
+        operations = getattr(self.agent, 'operations', None)
+        if operations is not None:
+            with operations.admission('task'):
+                pass  # Preserve pause even for a local clarification; no budget/model request.
+        if not hasattr(self, 'router'):
+            self.router = SkillRouter()
+        route, routed_task, selected = self.router.select(task, getattr(self, "skills", self.agent.skills), skill, routing_mode, routing_choice)
+        self.routing = route
+        if route["status"] in ("automatic", "chosen", "clarify"):
+            getattr(self.agent, "observe", lambda event: None)({"type": "routing"})
+        if route['status'] == 'clarify':
+            self.budget = None
+            self.agent.registry.scope = []  # Clarification cannot dispatch tools.
+            answer = route['message'] + "\n" + "\n".join(f"- {row['name']}: {row['description']}" for row in route['choices'])
+            self.messages = self.agent.recover(list(self.messages)) + [
+                {'role': 'user', 'content': task}, {'role': 'assistant', 'content': [{'type': 'text', 'text': answer}]}]
+            self.save()
+            observer = getattr(self.agent, 'observe', lambda event: None)
+            observer({'type': 'text', 'text': answer, 'final': True})
+            return Run(answer, self.messages, 'needs_clarification')
+        task, skill = routed_task, selected
+        if selected and route["status"] in ("automatic", "chosen"):
+            self.note(f"Workflow: {selected} ({route['status']}); existing scope and approvals apply.")
         spent = Usage()
         # A newly accepted task gets its own request budget, which the summary below draws on too.
         budgets = getattr(self.agent, "budgets", None)
@@ -1258,7 +1291,8 @@ async def run(args):
                             note=note, trace=tracer(quiet), skills=skills,
                             client_options={"api_key": "unused"} if planning else {}) as live:
         if planning:
-            return show_context(live.agent, args.task, args.skill, live.registry)
+            return show_context(live.agent, args.task, args.skill, live.registry,
+                                "manual" if getattr(args, "no_skill", False) else "auto")
         while True:
             task = args.task if args.command == "run" else input("You> ").strip()
             if task in ("/exit", "/quit"):
@@ -1266,7 +1300,8 @@ async def run(args):
             if not task:
                 continue
             try:
-                result = await live.ask(task, args.skill, compact_first=args.compact)
+                result = await live.ask(task, args.skill, compact_first=args.compact,
+                                        routing_mode="manual" if getattr(args, "no_skill", False) else "auto")
             except MODEL_ERRORS as error:
                 raise UserError(f"{explain(error)} Progress up to the last finished step is saved "
                                 f"in session {args.session!r}.") from None
@@ -1282,7 +1317,7 @@ async def run(args):
                         "also need confirmation unless named in allow_after_untrusted." if taint.active else ""))
             if args.command == "run":
                 break
-    return {"done": 0, "step_limit": 2, "stopped": 3}[status]
+    return {"done": 0, "step_limit": 2, "stopped": 3, "needs_clarification": 4}[status]
 
 
 def main(argv=None):
@@ -1340,7 +1375,9 @@ def main(argv=None):
     actions.add_argument("--count", type=int, default=20)
     plan = sub.add_parser("context", help="Show what would be sent for a task, without calling the model")
     plan.add_argument("task")
-    plan.add_argument("--skill")
+    plan_routing = plan.add_mutually_exclusive_group()
+    plan_routing.add_argument("--skill")
+    plan_routing.add_argument("--no-skill", action="store_true")
     plan.add_argument("--session", default="default")
     for name, text in (("login", "Sign in to an OAuth MCP server through your browser"),
                        ("logout", "Remove the stored sign-in for an OAuth MCP server")):
@@ -1349,7 +1386,9 @@ def main(argv=None):
         p = sub.add_parser(name, help="Do one task" if name == "run" else "Talk back and forth")
         if name == "run":
             p.add_argument("task")
-        p.add_argument("--skill", help="follow this skill's workflow")
+        routing = p.add_mutually_exclusive_group()
+        routing.add_argument("--skill", help="manually follow this skill; overrides automatic routing")
+        routing.add_argument("--no-skill", action="store_true", help="use the general assistant without automatic skill routing")
         p.add_argument("--session", default="default", help="conversation to continue")
         p.add_argument("--new", action="store_true", help="start the session afresh, keeping the old file")
         p.add_argument("--compact", action="store_true", help="summarise the history before starting")

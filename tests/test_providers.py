@@ -197,7 +197,7 @@ def test_the_provider_is_chosen_in_the_settings(project, monkeypatch, capsys):  
     assert atrm(monkeypatch, "run", "When is the renewal call?", "--quiet") == 0
     assert capsys.readouterr().out.strip() == "Thursday at 3pm."
     assert fake.requests[1][2]["model"] == "gpt-test" and fake.requests[1][0] == "/v1/responses"
-    assert atrm(monkeypatch, "run", "again", "--quiet") == 1
+    assert atrm(monkeypatch, "run", "again", "--quiet", "--no-skill") == 1
     assert "the API key was rejected. Check OPENAI_API_KEY." in capsys.readouterr().err
 
     toml.write_text('provider = "mistral"\nmodel = "x"\n')

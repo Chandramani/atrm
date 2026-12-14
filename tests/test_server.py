@@ -309,7 +309,7 @@ async def test_an_approval_left_unanswered_is_abandoned_when_the_page_returns(pr
     model = fake_client(response([write], "tool_use"), response([text("Fresh start.")]))
     app = app_for(project, monkeypatch, model)
     async with http(app) as client:
-        events = await run(client, "t", "Write it")
+        events = await run(client, "t", "Write it", routing_mode="manual")
         assert events[-1]["outcome"]["type"] == "interrupt"
         replayed = await connect(client, "t")                       # the page reloads while the approval is open
         shown = replayed[1]["messages"]
