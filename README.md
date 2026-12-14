@@ -86,6 +86,8 @@ Prefer a browser? `pip install -e '.[dev,ui]'`, build the page once as described
 
 Put your own notes, documents and PDFs in `workspace/`. Daily brief, weekly review and folder research are built in. The optional job-search skill is described below.
 
+[Automatic workflow routing](docs/skill-routing.md) selects a bundled skill for clear requests and asks when intent overlaps or is underspecified. The chat shows the selected workflow and a manual override, including general-assistant mode. `--skill NAME` pins a CLI workflow; `--no-skill` explicitly disables routing. Routing preserves existing tool scopes and approvals.
+
 **A daily brief.** Reads your notes, finds what is due or scheduled, and saves `briefs/YYYY-MM-DD.md`.
 
 ```sh

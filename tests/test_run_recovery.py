@@ -605,7 +605,7 @@ async def test_cli_sessions_use_the_journal_and_recovery_command(project, monkey
     legacy.write_text(json.dumps([{"role": "user", "content": "hi"}, {"role": "assistant", "content": [text("hello")]}]))
     model = fake_client(response([call("write_file", {"path": "a.md", "content": "x"}, "w1")], "tool_use"),
                         response([text("Written.")]))
-    assert await asyncio.to_thread(atrm, monkeypatch, "run", "write it", "--session", "old", "--yes", scripted=model) == 0
+    assert await asyncio.to_thread(atrm, monkeypatch, "run", "write it", "--no-skill", "--session", "old", "--yes", scripted=model) == 0
     sent = model.messages.create.await_args_list[0].kwargs["messages"]
     assert sent[:2] == json.loads(legacy.read_text())["messages"][:2]    # the bare-list file loaded unchanged
     journal_file = project / ".atrm/run-journal.sqlite"

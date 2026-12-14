@@ -1,3 +1,4 @@
+import { GENERAL, SkillRouting } from "./skill-routing";
 import { HttpAgent } from "@ag-ui/client";
 import {
   CopilotChat,
@@ -66,11 +67,12 @@ export default function App() {
   const [threadId, setThreadId] = useState(rememberedThread);
   // The skill he follows for what is asked next. It travels with each request to the server.
   const [skill, setSkill] = useState<string | null>(null);
+  useEffect(() => { setSkill(null); }, [threadId]);
   useEffect(() => {
     try { window.localStorage.setItem(THREAD_KEY, threadId); } catch { /* not essential */ }
   }, [threadId]);
   return (
-    <CopilotKit agents__unsafe_dev_only={{ [AGENT]: agent }} properties={skill ? { skill } : {}}>
+    <CopilotKit agents__unsafe_dev_only={{ [AGENT]: agent }} properties={skill && skill !== GENERAL ? { skill, routing_mode: "manual" } : { routing_mode: skill === GENERAL ? "manual" : "auto" }}>
       <Workspace threadId={threadId} openThread={setThreadId} skill={skill} setSkill={setSkill} />
     </CopilotKit>
   );
@@ -170,9 +172,9 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   const { copilotkit } = useCopilotKit();
   const state = (live.state ?? {}) as any;
   // A starter card, or a follow-up chosen in a drawn interface, is sent as an ordinary message.
-  const ask = (text: string) => {
+  const ask = (text: string, routingChoice?: {request_id: string; skill: string}) => {
     live.addMessage({ id: crypto.randomUUID(), role: "user", content: text });
-    void copilotkit.runAgent({ agent: live });
+    void copilotkit.runAgent({ agent: live, ...(routingChoice ? {forwardedProps: {routing_mode: "auto", routing_choice: routingChoice}} : {}) });
   };
   const [info, setInfo] = useState<Info>({});
   const [infoError, setInfoError] = useState("");
@@ -228,10 +230,10 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
   // The + button beside the message box, and "/" typed in it: pick a skill, or see what is connected.
   const google_label = google ? `Google · ${info.google_status?.services.join(", ")}` : "Google · not connected";
   const menu = [
-    { label: skill ? `Skill · ${skill}` : "Use a skill", items: [
+    { label: skill ? `Manual workflow · ${skill === GENERAL ? "general assistant" : skill}` : "Workflow · automatic", items: [
       ...skills.map((s) => ({ label: `${s.name === skill ? "✓ " : ""}${s.name}`, action: () => setSkill(s.name === skill ? null : s.name) })),
       "-" as const,
-      ...(skill ? [{ label: "Stop using a skill", action: () => setSkill(null) }] : []),
+      ...(skill ? [{ label: "Return to automatic routing", action: () => setSkill(null) }] : []),
       { label: "New skill, or change one…", action: () => setView("skills") },
     ] },
     { label: "Connections", items: [
@@ -275,12 +277,6 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
                 {usage.cost != null ? ` · est. $${Number(usage.cost).toFixed(3)}` : state.engine && state.engine !== "api" ? " · subscription usage" : " · cost unavailable"}
               </span>
             ) : null}
-            {skill ? (
-              <span className="atrm-pill atrm-pill-skill" title="He follows this skill for what you ask next.">
-                Skill · {skill}
-                <button aria-label={`Stop using the skill ${skill}`} title="Stop using it" onClick={() => setSkill(null)}><Icon name="close" size={11} /></button>
-              </span>
-            ) : null}
             <button className="atrm-pill atrm-pill-button" title="Change the provider or the model" onClick={() => setView("settings")}>
               {model?.model ?? state.model ?? info.model ?? ""}
             </button>
@@ -289,8 +285,9 @@ function Workspace({ threadId, openThread, skill, setSkill }: {
         {infoError && <div className="work-error" role="alert">{infoError}<button className="atrm-link" onClick={() => setRefresh(n => n + 1)}>Reconnect</button></div>}
         <div className={`atrm-main ${featureView ? "atrm-main-workspace" : ""}`}>
           <main className={`atrm-chat ${fresh ? "atrm-chat-fresh" : ""}`}>
+            <SkillRouting route={state.session === `ui-${threadId}` ? state.routing : undefined} skills={skills} override={skill} change={setSkill} busy={live.isRunning} choose={(request_id, name) => ask(`Use ${name} for my request.`, {request_id, skill: name})} />
             <CopilotChat key={threadId} agentId={AGENT} threadId={threadId}
-                         labels={{ chatInputPlaceholder: skill ? `Ask ATRM, following ${skill}…` : "Ask ATRM anything…",
+                         labels={{ chatInputPlaceholder: skill && skill !== GENERAL ? `Ask ATRM, following ${skill}…` : "Ask ATRM anything…",
                                    chatInputToolbarAddButtonLabel: "Skills and connections" }}
                          input={{ toolsMenu: menu, disclaimer: BelowTheBox }} />
             {fresh ? <Hero starters={starters} ask={ask} connect={info.google_status && !google ? () => setView("connections") : undefined} /> : null}

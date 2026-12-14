@@ -131,7 +131,7 @@ def test_writes_are_refused_without_a_terminal_unless_allowed(project, monkeypat
 
     (project / "atrm.toml").write_text(cli.CONFIG_TEMPLATE.replace("auto_approve_tools = []", 'auto_approve_tools = ["append_file"]', 1))
     scripted = fake_client(response([call("append_file", {"path": "log.md", "content": "x"})], "tool_use"), response([text("ok")]))
-    assert atrm(monkeypatch, "run", "Log it", "--new", scripted=scripted) == 0
+    assert atrm(monkeypatch, "run", "Log it", "--no-skill", "--new", scripted=scripted) == 0
     assert (project / "workspace/log.md").read_text() == "x"
 
 
@@ -150,7 +150,7 @@ def test_progress_survives_a_failure_part_way(project, monkeypatch, capsys):
     saved = json.loads((project / ".atrm/sessions/default.json").read_text())
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant", "user"]
     resumed = fake_client(response([text("Back.")]))
-    assert atrm(monkeypatch, "run", "Continue", scripted=resumed) == 0
+    assert atrm(monkeypatch, "run", "Continue", "--no-skill", scripted=resumed) == 0
     assert resumed.messages.create.await_args.kwargs["messages"][3] == {"role": "user", "content": "Continue"}
 
 
